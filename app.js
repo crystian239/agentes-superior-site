@@ -2,11 +2,20 @@
 var C = window.AgentesCore;
 var LS = 'agentes-superior-v1';
 var COLORS = ['#A6F750','#4CC9F0','#F72585','#FFB703','#B388FF','#FF8A65','#4ADE80','#F472B6'];
-var DEFAULT_MODELS = { gemini:'gemini-2.5-flash', openai:'gpt-4o-mini', anthropic:'claude-3-5-haiku-latest' };
+// v3.98: provedores completos (Gemini, OpenAI, Claude, OpenRouter,
+// OpenCode Zen/Go, Groq, DeepSeek, Mistral e outra API compativel).
+var DEFAULT_MODELS = {};
+Object.keys(C.PROVEDORES_API).forEach(function(id){
+  DEFAULT_MODELS[id] = C.PROVEDORES_API[id].modeloPadrao || '';
+});
+function chavesVazias(){ var o = {}; Object.keys(C.PROVEDORES_API)
+  .forEach(function(id){ o[id] = ''; }); return o; }
+function niveisPadrao(){ var o = {}; Object.keys(C.PROVEDORES_API)
+  .forEach(function(id){ o[id] = 'padrao'; }); return o; }
 
 function defaultState(){
   return { agents: C.seedAgents(), messages: [], tasks: [], board: [], reunioes: [], platform:'muse',
-    settings:{ notificacoes:false, keys:{gemini:'',openai:'',anthropic:''}, models:Object.assign({},DEFAULT_MODELS),
+    settings:{ notificacoes:false, keys:chavesVazias(), models:Object.assign({},DEFAULT_MODELS), raciocinio:niveisPadrao(), urls:{compativel:''},
       team:{ code:C.genTeamCode(), supabaseUrl:(window.AGENTES_CONFIG||{}).supabaseUrl||'', anonKey:(window.AGENTES_CONFIG||{}).anonKey||'',
         donoCredencial:'', credenciais:{}, participantes:[], convidados:[], convidadosSqlPendente:false, seguro:{ etapa:'desconhecida', registrado:false } } } };
 }
@@ -78,6 +87,25 @@ estadosDaCopia().forEach(function(copia){
 if (!S.board) S.board = [];
 if (!Array.isArray(S.reunioes)) S.reunioes = []; // v3.97 reunioes da equipe
 if (S.mensageiroCom === undefined) S.mensageiroCom = null; // v3.97 conversa direta aberta
+// v3.98: provedores completos, liberdade/fila por agente, diario,
+// projeto vinculado e resumo da conversa. Chave continua SO neste
+// aparelho (localStorage de sempre), fora da sala e da copia.
+if (!S.settings.keys) S.settings.keys = {};
+if (!S.settings.models) S.settings.models = {};
+if (!S.settings.raciocinio) S.settings.raciocinio = {};
+if (!S.settings.urls) S.settings.urls = {};
+Object.keys(C.PROVEDORES_API).forEach(function(id){
+  if (S.settings.keys[id] === undefined) S.settings.keys[id] = '';
+  if (!S.settings.models[id]) S.settings.models[id] = DEFAULT_MODELS[id];
+  if (!S.settings.raciocinio[id]) S.settings.raciocinio[id] = 'padrao';
+});
+if (S.settings.urls.compativel === undefined) S.settings.urls.compativel = '';
+if (!Array.isArray(S.diario)) S.diario = [];
+if (!S.projeto) S.projeto = { nome:'', arquivos:[], usarContexto:true, vinculadoEm:null };
+if (!Array.isArray(S.projeto.arquivos)) S.projeto.arquivos = [];
+if (S.resumoConversa === undefined) S.resumoConversa = null;
+if (!Array.isArray(S.hotelEventosProcessados)) S.hotelEventosProcessados = [];
+(S.agents || []).forEach(function(a){ C.normalizarAgenteV398(a); });
 if (S.settings.notificacoes === undefined) S.settings.notificacoes = false;
 if (!S.settings.team || S.settings.team.baseUrl !== undefined)
   S.settings.team = { code:(S.settings.team && S.settings.team.code) || C.genTeamCode(),
@@ -305,6 +333,12 @@ function avatar(a, cls){
 }
 function openAccount(a){
   a.lastActive = Date.now(); save();
+  if (a.platform === 'compativel') {
+    // Outra API compativel nao tem conta/site para abrir: o trabalho
+    // e pela chave (resposta automatica) ou texto pronto.
+    toast('Outra API compatível não tem conta para abrir: ela responde pela chave em Ajustes, ou pelo texto pronto.');
+    render(); return;
+  }
   if (window.Android && Android.openAccount) Android.openAccount(a.platform, a.slot, a.name+' · '+C.PLATFORMS[a.platform].name);
   else window.open(C.PLATFORMS[a.platform].url,'_blank');
   render();
@@ -332,7 +366,7 @@ function viewContas(){
   h += '<div><h1>'+plat.name+'</h1><div class="ready">'+readyTxt+'</div>'+
        '<p>Cada conta fica num espaço separado: entre em contas diferentes sem uma sair da outra.</p></div></div>';
   var contagem = C.contagemPlataformas(S.agents);
-  h += '<div class="plats">' + Object.values(C.PLATFORMS).map(function(p){
+  h += '<div class="plats" style="flex-wrap:wrap">' + Object.values(C.PLATFORMS).map(function(p){
     return '<button class="plat'+(p.id===S.platform?' on':'')+'" onclick="setPlatform(\''+p.id+'\')">'+
       '<span class="ps">'+p.symbol+'</span>'+p.name+' ('+contagem[p.id]+')</button>'; }).join('') + '</div>';
   h += '<p class="note" style="margin:10px 2px 0">👥 <b>'+contagem.total+' agentes no total</b> em todas as plataformas. '+
@@ -355,6 +389,7 @@ function viewContas(){
        '<button class="btn" onclick="go(\'chat\')"><span class="ic">💬</span>Conversa da Equipe</button></div>';
   h += '<div class="actions"><button class="btn" onclick="guestEnterModal()">🎟️ Entrar como convidado</button>'+
        '<button class="btn" onclick="go(\'ajustes\')">👥 Convidados e permissões</button></div>';
+  h += '<div class="actions"><button class="btn-lime" style="flex:1" onclick="go(\'agentes\')">🤖 Painel dos agentes: liberdade, fila, projeto e diário</button></div>';
   h += '<div class="sec"><h2>Agentes '+plat.name+'</h2><span>'+list.length+' de 20 espaços</span></div>';
   h += '<div class="grid2">';
   list.sort(function(x,y){return x.slot-y.slot;}).forEach(function(a){
@@ -365,7 +400,15 @@ function viewContas(){
       '<div class="meta" style="margin-top:8px">● '+esc(C.roleLabel(a.role))+(a.funcaoExtra ? ' · '+esc(a.funcaoExtra) : '')+' · espaço '+a.slot+' · '+fmtWhen(a.lastActive)+'</div>'+
       '<div class="load">Tarefas: '+w.done+'/'+w.total+' concluídas</div>'+
       '<div class="bar"><i style="width:'+w.pct+'%"></i></div>'+
+      '<div class="row" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">'+
+      '<span class="chip'+(a.liberdade?' on':'')+'">🕊️ Liberdade '+(a.liberdade?'ligada':'desligada')+'</span>'+
+      (a.fila && a.fila.length ? '<span class="chip">⏳ Fila: '+a.fila.length+(a.filaPausada?' (pausada)':'')+'</span>' : '')+
+      (ocupadoAgente[a.id] ? '<span class="chip on">🔄 Trabalhando agora</span>' : '')+
+      '</div>'+
+      (a.passos && a.passos.length
+        ? '<div class="meta" style="margin-top:6px">Passo público: '+esc(a.passos[a.passos.length-1].texto)+'</div>' : '')+
       '<button class="open" onclick="openAgent(\''+a.id+'\')">Abrir conta</button>'+
+      '<button class="btn-ghost" style="width:100%;margin-top:8px" onclick="go(\'agentes\')">🤖 Liberdade, fila e passos</button>'+
       '<button class="btn-ghost" style="width:100%;margin-top:8px;color:var(--danger)" onclick="delAgent(\''+a.id+'\')">Remover perfil</button></div>';
   });
   h += '<button class="addcard" onclick="agentModal(null)"><div class="plus">+</div>'+
@@ -474,7 +517,7 @@ function viewChat(){
   if (!S.messages.length)
     h += '<p class="note">Mande uma missão abaixo (ex.: “criar a página para baixar o jogo”). '+
       'A missão é dividida em partes, uma para cada função. Agentes com <b>chave de resposta automática</b> '+
-      '(a chave chamada de API, do Gemini, ChatGPT ou Claude, em Ajustes) respondem aqui um depois do outro, '+
+      '(a chave chamada de API: Gemini, ChatGPT, Claude, OpenRouter, OpenCode Zen/Go, Groq, DeepSeek, Mistral ou outra compatível, em Ajustes) respondem aqui, cada um na fila dele, '+
       'aproveitando o que o colega disse. Contas <b>Muse</b> e contas sem essa chave trabalham pelo '+
       'botão <b>Copiar texto pronto</b>: você cola na conta aberta e registra o retorno aqui — o aplicativo não finge resposta de agente.</p>';
   // Conversa direta do mensageiro e sincronizacao de reuniao nao
@@ -482,6 +525,7 @@ function viewChat(){
   S.messages.forEach(function(m){
     if (C.diretaDeMensagem(m.text)) return;
     if (/\[reuniao-sync:/.test(String(m.text || ''))) return;
+    if (/\[diario-sync:/.test(String(m.text || ''))) return;
     h += msgHtml(m);
   });
   // Bolha de presença REAL no fim da conversa, dentro do fluxo (estilo Muse):
@@ -731,8 +775,11 @@ function decidirAprovacao(id, aprovado){
 function textoSemMarcas(t){
   return String(t || '')
     .replace(/\s*\[hotel-agente:[^\]]+\]/g, '')
+    .replace(/\s*\[hotel-agente-acao:[^\]]+\]/g, '')
+    .replace(/\s*\[hotel-reuniao:[^\]]+\]/g, '')
     .replace(/\s*\[direta:[^\]]+\]/g, '')
-    .replace(/\s*\[reuniao-sync:[^\]]+\]/g, '');
+    .replace(/\s*\[reuniao-sync:[^\]]+\]/g, '')
+    .replace(/\s*\[diario-sync:[^\]]+\]/g, '');
 }
 function msgHtml(m){
   if (m.from==='system' && /\[ponte-canva:([^\]]+)\]/.test(String(m.text || ''))) {
@@ -901,6 +948,17 @@ window.addEventListener('message', function(ev){
       receberRespostaRecuperacao(d);
       return;
     }
+    // v3.98: reuniao num quarto do jogo e acao de agente no jogo
+    // entram na Sala (reuniao/mensagem/mural e tarefa/mensagem/mural).
+    // So do proprio hotelFrame (conferido acima); sem credencial aqui.
+    if (d.tipo === 'hotel-reuniao-quarto') {
+      receberReuniaoQuartoHotel(d.reuniao || d);
+      return;
+    }
+    if (d.tipo === 'hotel-agente-acao') {
+      receberAcaoAgenteHotel(d.acao || d);
+      return;
+    }
     if (d.tipo !== 'hotel-foto-png' || !d.base64 || !d.nome) return;
     if (window.Android && Android.salvarFotoPng)
       Android.salvarFotoPng(String(d.base64), String(d.nome));
@@ -908,6 +966,68 @@ window.addEventListener('message', function(ev){
       Android.toast('Instale o APK novo do Agentes Superior para salvar a foto na galeria.');
   } catch(e) {}
 });
+
+// v3.98: eventos do Hotel Aurora sem duplicar (mesmo id nao entra 2x).
+function hotelEventoNovo(id){
+  id = String(id || '');
+  if (!id) return true;
+  if (S.hotelEventosProcessados.indexOf(id) >= 0) return false;
+  S.hotelEventosProcessados.push(id);
+  if (S.hotelEventosProcessados.length > 300)
+    S.hotelEventosProcessados = S.hotelEventosProcessados.slice(-300);
+  return true;
+}
+function receberReuniaoQuartoHotel(d){
+  if (!hotelEventoNovo(d && d.id)) return;
+  var conv = C.reuniaoQuartoHotelParaSala(d, S.agents);
+  var r = C.novaReuniao({ titulo:conv.titulo, pauta:conv.pauta,
+    participantes:conv.participantesIds }, S.agents);
+  r.origemHotel = true; r.quartoHotel = conv.quarto;
+  S.reunioes.push(r);
+  S.messages.push({ id:C.uid(), from:'system', time:Date.now(),
+    text:conv.mensagem });
+  S.board.push({ id:C.uid(), agentName:'Hotel Aurora',
+    title:conv.muralTitulo, text:conv.muralTexto, link:'',
+    time:Date.now() });
+  // Linhas "Tarefa: @Nome ..." da ata viram tarefas de verdade.
+  if (conv.ataTexto) {
+    var ata = C.ataDaReuniao(r, conv.ataTexto, S.agents);
+    ata.tarefas.forEach(function(t){
+      S.tasks.push({ id:C.uid(), title:t.titulo,
+        desc:'Tarefa da reunião do Hotel Aurora "' + conv.titulo + '".',
+        agentId:t.agentId, agentName:t.agentName, status:'a fazer',
+        mission:t.titulo, created:Date.now(), updatedAt:Date.now() });
+    });
+    if (ata.decisoes.length) { r.decisoes = ata.decisoes; r.ata = ata.ata; }
+  }
+  registrarDiario('', 'Hotel Aurora',
+    'Reunião registrada na Sala: ' + conv.titulo, 'hotel');
+  persistirReuniao(r);
+  save(); if (screen === 'chat' || screen === 'reuniao' || screen === 'mural') render();
+  syncNow(false);
+  toast('Reunião do Hotel Aurora registrada na Sala 🤝🏨');
+}
+function receberAcaoAgenteHotel(d){
+  if (!hotelEventoNovo(d && d.id)) return;
+  var conv = C.acaoAgenteHotelParaSala(d, S.agents);
+  S.tasks.push({ id:C.uid(), title:conv.titulo, desc:conv.descricao,
+    agentId:conv.responsavelId, agentName:conv.responsavelNome,
+    status:'a fazer', mission:conv.titulo,
+    hotelPedidoId:String((d && d.id) || ''), created:Date.now(),
+    updatedAt:Date.now() });
+  S.messages.push({ id:C.uid(), from:'system', time:Date.now(),
+    text:conv.mensagem });
+  S.board.push({ id:C.uid(), agentName:'Hotel Aurora',
+    title:conv.muralTitulo, text:conv.muralTexto, link:'',
+    time:Date.now() });
+  registrarDiario(conv.responsavelId, conv.responsavelNome,
+    'Ação do Hotel Aurora (' + conv.acao + ') virou tarefa na Sala.',
+    'hotel');
+  save(); if (screen === 'chat' || screen === 'tarefas' || screen === 'mural') render();
+  syncNow(false);
+  toast('Ação do Hotel Aurora virou tarefa para @' +
+    conv.responsavelNome + ' 🏨');
+}
 function receberPedidoHotel(ped){
   var idPedido = String(ped.id || '');
   if (idPedido && S.tasks.some(function(t){ return t.hotelPedidoId === idPedido; }))
@@ -2016,7 +2136,13 @@ function viewTarefas(){
            : (t.agentName ? '@'+esc(t.agentName) : 'sem agente'))+
         '</span>'+
         (t.hotelPedidoId ? '<span class="chip">🏨 Hotel Aurora</span>' : '')+
+        (t.aguardandoAprovacao ? '<span class="chip on">⏳ aguardando aprovação ('+
+          (t.origemLiberdade==='ia'?'proposta da IA':'proposta local sem IA')+')</span>' : '')+
         '</div><div class="row">'+
+        (t.aguardandoAprovacao
+          ? '<button class="chip on" onclick="aprovarProposta(\''+t.id+'\')">✅ Aprovar</button>'+
+            '<button class="chip" onclick="recusarProposta(\''+t.id+'\')">❌ Recusar</button>'
+          : '')+
         (viz.anterior
           ? '<button class="chip" aria-label="Mover para a coluna anterior" '+
             'onclick="setTaskStatus(\''+t.id+'\',\''+viz.anterior+'\')">◀ '+esc(viz.anterior)+'</button>'
@@ -2073,6 +2199,9 @@ function viewMensageiro(){
         (apiFor(a) || a.id === C.GEMINI_BRIDGE.id && S.settings.keys.gemini
           ? '<span class="chip on">responde sozinho (chave no aparelho)</span>'
           : '<span class="chip">texto pronto / retorno colado</span>')+
+        (ocupadoAgente[a.id] ? '<span class="chip on">🔄 trabalhando agora</span>' : '')+
+        (a.fila && a.fila.length ? '<span class="chip">⏳ fila: '+a.fila.length+(a.filaPausada?' pausada':'')+'</span>' : '')+
+        (a.liberdade ? '<span class="chip on">🕊️ liberdade ligada</span>' : '')+
         '</div></div>';
     });
     return h;
@@ -2096,7 +2225,12 @@ function viewMensageiro(){
     '<button class="send" onclick="enviarDireta()">➤</button></div>';
   h += '<div class="actions"><button class="btn" onclick="copiarTextoDireta()">📋 Texto pronto para a conta dele</button>'+
     '<button class="btn" onclick="retornoDiretaModal()">Registrar retorno</button>'+
-    '<button class="btn" onclick="openAgent(\''+a.id+'\')">Abrir conta</button></div>';
+    '<button class="btn" onclick="openAgent(\''+a.id+'\')">Abrir conta</button>'+
+    '<button class="btn" onclick="go(\'agentes\')">🤖 Fila/liberdade</button></div>';
+  if (ocupadoAgente[a.id] || (a.fila && a.fila.length))
+    h += '<p class="note">'+(ocupadoAgente[a.id] ? '🔄 @'+esc(a.name)+' trabalhando agora. ' : '')+
+      (a.fila && a.fila.length ? '⏳ '+a.fila.length+' mensagem(ns) na fila'+(a.filaPausada?' (pausada)':'')+
+        ': mensagem nova entra na ordem. Mandar agora/forçar, parar e pausar ficam no Painel dos agentes.' : '')+'</p>';
   return h;
 }
 function ultimaDiretaDoDono(agentId){
@@ -2113,25 +2247,18 @@ function enviarDireta(){
     text:C.marcarDireta(texto, a.id) });
   save(); render(); syncNow(false);
   // Resposta automatica de verdade so com chave do provedor dele.
+  // Ocupado ou fila pausada: entra na fila, na ordem (v3.98).
   var api = apiFor(a);
   if (api) {
-    S.localActivity[a.id] = { kind:'respondendo', detail:'', since:Date.now() };
-    publishPresence(a.id, 'respondendo', 'respondendo no mensageiro');
-    callApi(a, texto, 'Conversa direta com o dono. Ele escreveu: "' +
-      texto + '"\nResponda direto para ele, em português, como ' +
-      a.name + ' (' + C.roleLabel(a.role) + ').')
-    .then(function(resp){
-      S.messages.push({ id:C.uid(), from:'agent', agentId:a.id,
-        agentName:a.name, role:a.role, time:Date.now(),
-        text:C.marcarDireta(resp, a.id) });
-      save(); if (screen === 'mensageiro') render(); syncNow(false);
-    }).catch(function(e){
-      toast('⚠️ ' + a.name + ' não respondeu sozinho: ' + e.message +
-        ' Use o texto pronto.');
-    }).then(function(){
-      delete S.localActivity[a.id];
-      publishPresence(a.id, 'ativo', 'livre');
-    });
+    var r = enfileirarParaAgente(a, { texto:texto, tipo:'direta', direta:true,
+      promptPronto:'Conversa direta com o dono. Ele escreveu: "' + texto +
+        '"\nResponda direto para ele, em português, como ' + a.name +
+        ' (' + C.roleLabel(a.role) + ').' });
+    if (!r.comecou)
+      toast('⏳ @' + a.name + ' está ocupado: sua mensagem entrou na fila ' +
+        '(posição ' + r.posicao + '). No Painel dos agentes dá para ' +
+        'Mandar agora/forçar, parar ou pausar a fila.');
+    render();
   } else if (a.id === C.GEMINI_BRIDGE.id) {
     verificarPonteGemini();
     toast(S.settings.keys.gemini
@@ -2363,6 +2490,310 @@ function copiarConviteReuniao(id){
     'Chamado da reunião copiado — cole para os participantes');
 }
 
+
+/* ---------- v3.98: Painel dos agentes (liberdade/fila/projeto) ---------- */
+function viewAgentes(){
+  sincronizarDiarioDaSala();
+  var h = header();
+  h += '<div class="sec"><h2>🤖 Painel dos agentes</h2><span>liberdade · fila · projeto · diário</span></div>';
+  h += '<p class="note"><b>Liberdade</b> ligada: o agente cria até <b>10 tarefas ' +
+    'próprias</b> a partir da missão ou do objetivo que você escrever. Com chave do ' +
+    'provedor, quem propõe é a <b>IA de verdade</b>; sem chave, são <b>propostas ' +
+    'locais do aplicativo, rotuladas</b>, aguardando sua aprovação — nada de IA fingida. ' +
+    '<b>Fila</b>: mensagem para agente ocupado espera na ordem; <b>Mandar agora/forçar</b> ' +
+    'passa na frente, <b>Parar</b> para o trabalho atual sem pausar a fila e ' +
+    '<b>Pausar/Retomar</b> segura ou libera a fila. Os <b>passos públicos</b> mostram ' +
+    'o que o agente está fazendo (não é o raciocínio privado do modelo).</p>';
+  if (!S.agents.length) h += '<p class="note">Nenhum agente ainda. Adicione em Contas.</p>';
+  S.agents.forEach(function(a){
+    C.normalizarAgenteV398(a);
+    var prov = provedorDoAgente(a);
+    var comChave = !!apiFor(a);
+    var propostas = S.tasks.filter(function(t){
+      return t.agentId === a.id && t.aguardandoAprovacao; });
+    h += '<div class="task"><b>@'+esc(a.name)+'</b> <span class="chip">'+
+      esc(C.roleLabel(a.role))+'</span> '+
+      '<span class="chip'+(comChave?' on':'')+'">'+
+      (prov ? esc(C.PROVEDORES_API[prov].nome) +
+        (comChave ? ' · responde sozinho' : ' · sem chave (texto pronto)')
+            : 'sem provedor (texto pronto)')+'</span> '+
+      (ocupadoAgente[a.id] ? '<span class="chip on">🔄 trabalhando agora</span>'
+                            : '<span class="chip">livre</span>')+
+      (a.filaPausada ? '<span class="chip">⏸ fila pausada</span>' : '');
+    if (prov) h += '<p>Modelo: <b>'+esc(modeloDoAgente(a, prov) || '(falta em Ajustes)')+
+      '</b> · raciocínio: <b>'+esc(nivelDoAgente(a, prov))+'</b></p>';
+    h += '<div class="actions">'+
+      '<button class="btn'+(a.liberdade?'':'-ghost')+'" style="flex:1" onclick="alternarLiberdade(\''+a.id+'\')">🕊️ Liberdade: '+(a.liberdade?'LIGADA':'desligada')+'</button>'+
+      '<button class="btn" style="flex:1" onclick="abrirMensageiro(\''+a.id+'\')">💬 Mensagem</button></div>';
+    h += '<label>Objetivo para ele criar tarefas próprias (até 10)</label>'+
+      '<input id="obj_'+a.id+'" placeholder="Ex.: deixar a página do jogo pronta para baixar">'+
+      '<div class="actions"><button class="btn-lime" style="flex:1" onclick="criarTarefasObjetivo(\''+a.id+'\')">🕊️ Criar tarefas próprias</button></div>';
+    if (propostas.length) {
+      h += '<p><b>⏳ Aguardando sua aprovação ('+propostas.length+'):</b></p>';
+      propostas.forEach(function(t){
+        h += '<div class="row" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0">'+
+          '<span style="flex:1;min-width:180px">'+esc(t.title)+
+          ' <span class="chip">'+(t.origemLiberdade==='ia'?'proposta da IA':'proposta local sem IA')+'</span></span>'+
+          '<button class="chip on" onclick="aprovarProposta(\''+t.id+'\')">✅ Aprovar</button>'+
+          '<button class="chip" onclick="recusarProposta(\''+t.id+'\')">❌ Recusar</button></div>';
+      });
+    }
+    h += '<div class="actions">'+
+      '<button class="btn" style="flex:1" onclick="pararAgente(\''+a.id+'\')">⏹ Parar agora (fila continua)</button>'+
+      '<button class="btn" style="flex:1" onclick="alternarPausaFila(\''+a.id+'\')">'+
+      (a.filaPausada ? '▶ Retomar fila' : '⏸ Pausar fila')+'</button></div>';
+    if (a.fila.length) {
+      h += '<p><b>⏳ Fila ('+a.fila.length+'):</b></p>';
+      a.fila.forEach(function(item, i){
+        h += '<div class="row" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0">'+
+          '<span style="flex:1;min-width:180px">'+(i+1)+'. '+esc(String(item.texto).slice(0,110))+
+          (item.forcado ? ' <span class="chip on">forçado</span>' : '')+
+          (item.direta ? ' <span class="chip">mensageiro</span>' : '')+'</span>'+
+          '<button class="chip on" onclick="mandarAgoraFila(\''+a.id+'\',\''+item.id+'\')">⚡ Mandar agora/forçar</button>'+
+          '<button class="chip" onclick="removerItemFila(\''+a.id+'\',\''+item.id+'\')">Tirar</button></div>';
+      });
+    } else h += '<p class="note">Fila vazia.</p>';
+    if (a.passos.length)
+      h += '<p><b>Passos públicos:</b><br>'+a.passos.slice().reverse().map(function(passo){
+        return '· '+esc(passo.texto)+' <span style="opacity:.7">'+fmtTime(passo.time)+'</span>';
+      }).join('<br>')+'</p>';
+    h += '</div>';
+  });
+  h += projetoHtml();
+  h += diarioHtml();
+  return h;
+}
+function criarTarefasObjetivo(agentId){
+  var a = agentById(agentId); if (!a) return;
+  var campo = document.getElementById('obj_' + agentId);
+  var objetivo = campo ? campo.value.trim() : '';
+  if (!objetivo) { toast('Escreva o objetivo primeiro'); return; }
+  if (!a.liberdade) {
+    a.liberdade = true; save();
+    toast('🕊️ Liberdade de @' + a.name + ' ligada para criar as tarefas');
+  }
+  criarTarefasLiberdade(a, objetivo, false);
+}
+/* Projeto vinculado: so arquivos ESCOLHIDOS no seletor do navegador.
+   Sem fingir acesso ao computador/CLI: texto pronto para colar. */
+function projetoHtml(){
+  var pr = S.projeto || { nome:'', arquivos:[] };
+  var temPasta = typeof window.showDirectoryPicker === 'function';
+  var h = '<div class="sec"><h2>📁 Projeto e arquivos</h2><span>só o que você escolher</span></div>';
+  h += '<div class="card"><p class="note">Vincule um projeto pelo <b>nome</b> e ' +
+    'escolha a <b>pasta ou os arquivos</b> no seletor do navegador. O aplicativo lê ' +
+    '<b>só os arquivos escolhidos</b> (trecho de texto, sem arquivo de senha/chave) e ' +
+    'usa como contexto nas respostas. Ele <b>não acessa seu computador sozinho</b> e ' +
+    'não roda programa nenhum: para Claude Code, Codex, Antigravity, Ollama ou ' +
+    'LM Studio, ele monta o <b>texto pronto</b> para você colar lá.</p>';
+  h += '<label>Nome do projeto vinculado</label>'+
+    '<input id="proj_nome" value="'+esc(pr.nome || '')+'" placeholder="Ex.: Agentes Superior">'+
+    '<div class="actions"><button class="btn" style="flex:1" onclick="salvarNomeProjeto()">Salvar nome do projeto</button></div>';
+  h += '<div class="actions">'+
+    (temPasta
+      ? '<button class="btn-lime" style="flex:1" onclick="escolherPastaProjeto()">📂 Escolher pasta do projeto</button>'
+      : '<button class="btn" style="flex:1" onclick="toast(\'Este navegador/aparelho não tem seletor de pasta. Use Escolher arquivos.\')">📂 Pasta: não disponível aqui</button>')+
+    '<label class="btn" style="flex:1;text-align:center;cursor:pointer">📄 Escolher arquivos'+
+    '<input type="file" multiple style="display:none" onchange="escolherArquivosProjeto(this)"></label></div>';
+  if (pr.nome || (pr.arquivos || []).length) {
+    h += '<p>Projeto: <b>'+esc(pr.nome || '(sem nome)')+'</b> · '+
+      (pr.arquivos || []).length+' arquivo(s) escolhido(s)'+
+      (pr.vinculadoEm ? ' · vinculado em '+fmtWhen(pr.vinculadoEm).replace('última abertura ','') : '')+'</p>';
+    (pr.arquivos || []).forEach(function(arq, i){
+      h += '<div class="row" style="display:flex;gap:6px;align-items:center;margin:4px 0">'+
+        '<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">📄 '+esc(arq.nome)+'</span>'+
+        '<span class="chip">'+Math.max(1, Math.round((arq.tamanho || 0)/1024))+' KB</span>'+
+        '<button class="chip" onclick="removerArquivoProjeto('+i+')">Tirar</button></div>';
+    });
+    h += '<div class="actions"><button class="btn" style="flex:1" onclick="alternarContextoProjeto()">'+
+      (pr.usarContexto === false ? '▶ Usar projeto como contexto: desligado'
+                                : '⏸ Usar projeto como contexto: ligado')+'</button>'+
+      '<button class="btn-ghost" style="flex:1;color:var(--danger)" onclick="desvincularProjeto()">Desvincular projeto</button></div>';
+  }
+  h += '<label>Objetivo para o texto pronto (Claude Code, Codex, Antigravity, Ollama, LM Studio)</label>'+
+    '<input id="cli_objetivo" placeholder="Ex.: corrigir o botão de baixar e testar">'+
+    '<div class="actions" style="flex-wrap:wrap">'+
+    C.FERRAMENTAS_CLI.map(function(f){
+      return '<button class="btn" onclick="copiarTextoCli(\''+f.id+'\')">📋 '+esc(f.nome)+'</button>';
+    }).join('')+'</div>';
+  h += '<p class="note">Ollama/LM Studio respondendo <b>sozinhos aqui</b>: em Ajustes → ' +
+    'Outra API compatível, cole o endereço do seu computador na rede ' +
+    '(ex.: http://192.168.0.10:11434/v1 no Ollama, http://192.168.0.10:1234/v1 no ' +
+    'LM Studio), o nome do modelo e qualquer chave que ele pedir. O celular precisa ' +
+    'alcançar o computador na mesma rede.</p></div>';
+  return h;
+}
+function salvarNomeProjeto(){
+  var campo = document.getElementById('proj_nome');
+  S.projeto.nome = campo ? campo.value.trim().slice(0, 80) : '';
+  S.projeto.vinculadoEm = Date.now();
+  registrarDiario('', 'Dono', 'Projeto vinculado: ' + (S.projeto.nome || '(sem nome)'), 'projeto');
+  save(); render(); syncNow(false);
+  toast('📁 Projeto vinculado: ' + (S.projeto.nome || 'sem nome'));
+}
+function guardarArquivosEscolhidos(lista){
+  // lista: [{nome, tamanho, trecho}] ja lidos do seletor
+  var aceitos = lista.filter(function(arq){
+    return C.arquivoTextoSeguro(arq.nome, arq.tamanho); }).slice(0, 30);
+  var recusados = lista.length - aceitos.length;
+  S.projeto.arquivos = aceitos.map(function(arq){
+    return { nome:String(arq.nome).slice(0, 160), tamanho:arq.tamanho || 0,
+      trecho:String(arq.trecho || '').slice(0, 8000), quando:Date.now() };
+  });
+  if (!S.projeto.nome && aceitos.length)
+    S.projeto.nome = String(aceitos[0].nome).split('/')[0];
+  S.projeto.vinculadoEm = Date.now();
+  registrarDiario('', 'Dono', 'Arquivos do projeto escolhidos: ' +
+    aceitos.length + ' lido(s)' +
+    (recusados ? ', ' + recusados + ' recusado(s) (grande, binário ou sensível)' : '') + '.', 'projeto');
+  save(); render(); syncNow(false);
+  toast('📁 ' + aceitos.length + ' arquivo(s) do projeto guardado(s) como contexto' +
+    (recusados ? ' · ' + recusados + ' recusado(s) por segurança/tamanho' : ''));
+}
+function escolherArquivosProjeto(input){
+  var arquivos = Array.prototype.slice.call(input.files || []);
+  if (!arquivos.length) return;
+  var campoNome = document.getElementById('proj_nome');
+  if (campoNome && campoNome.value.trim())
+    S.projeto.nome = campoNome.value.trim().slice(0, 80);
+  var lidos = [], restantes = arquivos.length;
+  arquivos.forEach(function(arq){
+    var nome = arq.webkitRelativePath || arq.name;
+    if (!C.arquivoTextoSeguro(nome, arq.size)) {
+      lidos.push({ nome:nome, tamanho:arq.size, trecho:'' });
+      if (--restantes === 0) guardarArquivosEscolhidos(lidos);
+      return;
+    }
+    arq.text().then(function(texto){
+      lidos.push({ nome:nome, tamanho:arq.size, trecho:texto });
+    }).catch(function(){
+      lidos.push({ nome:nome, tamanho:arq.size, trecho:'' });
+    }).then(function(){ if (--restantes === 0) guardarArquivosEscolhidos(lidos); });
+  });
+}
+function escolherPastaProjeto(){
+  if (typeof window.showDirectoryPicker !== 'function') {
+    toast('Este navegador/aparelho não tem seletor de pasta. Use Escolher arquivos.');
+    return;
+  }
+  window.showDirectoryPicker().then(function(pasta){
+    S.projeto.nome = pasta.name;
+    var lidos = [];
+    function varrer(handle, prefixo, profundidade){
+      if (lidos.length >= 60 || profundidade > 3) return Promise.resolve();
+      var fila = Promise.resolve();
+      var iterador = handle.values();
+      function passo(){
+        return iterador.next().then(function(r){
+          if (r.done || lidos.length >= 60) return;
+          var item = r.value;
+          var caminho = prefixo ? prefixo + '/' + item.name : item.name;
+          var trabalho;
+          if (item.kind === 'directory' &&
+              ['node_modules','.git','build','dist'].indexOf(item.name) < 0)
+            trabalho = varrer(item, caminho, profundidade + 1);
+          else if (item.kind === 'file')
+            trabalho = item.getFile().then(function(arq){
+              if (!C.arquivoTextoSeguro(caminho, arq.size)) {
+                lidos.push({ nome:caminho, tamanho:arq.size, trecho:'' });
+                return;
+              }
+              return arq.text().then(function(texto){
+                lidos.push({ nome:caminho, tamanho:arq.size, trecho:texto });
+              });
+            }).catch(function(){});
+          else trabalho = Promise.resolve();
+          return trabalho.then(passo);
+        });
+      }
+      return passo();
+    }
+    return varrer(pasta, '', 0).then(function(){
+      guardarArquivosEscolhidos(lidos);
+    });
+  }).catch(function(e){
+    if (e && e.name !== 'AbortError')
+      toast('Não consegui ler a pasta escolhida. Use Escolher arquivos.');
+  });
+}
+function removerArquivoProjeto(i){
+  S.projeto.arquivos.splice(i, 1);
+  save(); render(); toast('Arquivo tirado do contexto do projeto');
+}
+function alternarContextoProjeto(){
+  S.projeto.usarContexto = S.projeto.usarContexto === false;
+  save(); render();
+  toast(S.projeto.usarContexto ? '📁 Projeto entra como contexto nas respostas'
+                               : '📁 Projeto fora do contexto por enquanto');
+}
+function desvincularProjeto(){
+  S.projeto = { nome:'', arquivos:[], usarContexto:true, vinculadoEm:null };
+  registrarDiario('', 'Dono', 'Projeto desvinculado.', 'projeto');
+  save(); render(); syncNow(false); toast('Projeto desvinculado');
+}
+function copiarTextoCli(ferramentaId){
+  var campo = document.getElementById('cli_objetivo');
+  var objetivo = campo ? campo.value.trim() : '';
+  var texto = C.textoProntoCli(ferramentaId, {
+    objetivo:objetivo, projetoNome:S.projeto.nome,
+    memoria:C.memoriaAdaptativaTexto(S.diario, S.tasks, S.resumoConversa, 1200),
+    projetoTexto:C.contextoProjetoTexto(S.projeto, 6000),
+    arquivos:(S.projeto.arquivos || []).map(function(a){ return a.nome; })
+  });
+  var f = C.FERRAMENTAS_CLI.find(function(x){ return x.id === ferramentaId; });
+  copyText(texto, '📋 Texto pronto para ' + (f ? f.nome : 'a ferramenta') +
+    ' copiado — cole lá no seu computador');
+}
+/* Diario, memoria adaptativa e compactar conversa */
+function diarioHtml(){
+  var h = '<div class="sec"><h2>📓 Diário e memória</h2><span>sincronizado na Sala</span></div>';
+  h += '<div class="card"><p class="note">O <b>diário</b> guarda anotação curta do ' +
+    'trabalho (quem fez, o que aprovou, o que falhou) neste aparelho e <b>sincroniza ' +
+    'na Sala da Equipe</b>. A <b>memória adaptativa</b> junta diário recente, tarefas ' +
+    'abertas e o resumo da conversa, e entra como contexto em cada resposta automática. ' +
+    '<b>Compactar conversa</b> resume as mensagens antigas aqui mesmo (resumo local, ' +
+    'sem fingir IA) e mantém as últimas inteiras.</p>';
+  if (S.resumoConversa && S.resumoConversa.texto)
+    h += '<p class="note">🧾 Último resumo: '+esc(S.resumoConversa.texto.slice(0, 300))+'</p>';
+  h += '<div class="actions"><button class="btn-lime" style="flex:1" onclick="compactarConversaAgora()">🧾 Compactar conversa agora</button></div>';
+  h += '<label>Anotar no diário</label><input id="diario_texto" placeholder="Ex.: página aprovada, falta testar no celular">'+
+    '<div class="actions"><button class="btn" style="flex:1" onclick="anotarDiario()">📓 Anotar no diário</button></div>';
+  if (!S.diario.length) h += '<p class="note">Diário vazio ainda.</p>';
+  S.diario.slice().reverse().slice(0, 20).forEach(function(e){
+    h += '<p>· '+(e.agentName ? '<b>'+esc(e.agentName)+':</b> ' : '')+esc(e.texto)+
+      ' <span style="opacity:.7">'+fmtTime(e.time)+'</span></p>';
+  });
+  h += '</div>';
+  return h;
+}
+function anotarDiario(){
+  var campo = document.getElementById('diario_texto');
+  var texto = campo ? campo.value.trim() : '';
+  if (!texto) { toast('Escreva a anotação'); return; }
+  registrarDiario('', 'Dono', texto, 'dono');
+  save(); render(); syncNow(false); toast('📓 Anotado no diário e sincronizando na Sala');
+}
+function compactarConversaAgora(){
+  var r = C.compactarConversa(S.messages, { manterUltimas:20 });
+  if (!r.compactadas) {
+    toast('Conversa ainda curta: nada para compactar (mantém as últimas 20)');
+    return;
+  }
+  var sincronizacao = S.messages.filter(function(m){
+    return /\[(reuniao|diario)-sync:/.test(String(m.text || '')) ||
+      C.diretaDeMensagem(m.text); });
+  S.resumoConversa = { texto:r.resumo, quando:Date.now(),
+    compactadas:r.compactadas };
+  S.messages = sincronizacao.concat(
+    [{ id:C.uid(), from:'system', time:Date.now(), text:r.resumo }],
+    r.mantidas);
+  registrarDiario('', 'Dono', 'Conversa compactada: ' + r.compactadas +
+    ' mensagens antigas viraram resumo local.', 'memoria');
+  save(); render(); syncNow(false);
+  toast('🧾 Conversa compactada: ' + r.compactadas +
+    ' mensagens antigas viraram resumo; as últimas 20 ficaram inteiras');
+}
+
 function viewMural(){
   var h = header();
   h += '<div class="sec"><h2>Mural da equipe</h2><span>'+(S.board.length===1?'1 resultado':S.board.length+' resultados')+'</span></div>';
@@ -2437,9 +2868,10 @@ function viewGrade(){
   h += '<div class="sec"><h2>Grade de contas</h2><span>'+(S.agents.length===1?'1 agente':S.agents.length+' agentes')+'</span></div>';
   h += '<p class="note">Painéis das suas contas, como na grade do computador. No celular, <b>Abrir</b> mostra a conta em tela cheia, no espaço separado dela.</p>';
   h += '<div class="grid2">';
-  var ordemPlat = { muse:0, claude:1, gemini:2, chatgpt:3 };
+  var ordemPlat = {};
+  Object.keys(C.PLATFORMS).forEach(function(id, i){ ordemPlat[id] = i; });
   S.agents.slice().sort(function(x,y){
-    return (ordemPlat[x.platform]-ordemPlat[y.platform]) || (x.slot-y.slot);
+    return ((ordemPlat[x.platform]||99)-(ordemPlat[y.platform]||99)) || (x.slot-y.slot);
   }).forEach(function(a){
     var p = C.PLATFORMS[a.platform];
     h += '<div class="panel"><div class="row" style="display:flex;gap:8px;align-items:center">'+avatar(a)+
@@ -2476,13 +2908,13 @@ function filtrarAjustes(termo){
 }
 function viewAjustes(){
   var k = S.settings.keys, md = S.settings.models, tm = S.settings.team;
-  var versaoApp = '3.97';
+  var versaoApp = '3.98';
   try { if (window.Android && Android.versaoOta) versaoApp = Android.versaoOta() || versaoApp; } catch(e) {}
   var h = header();
   h += '<div class="sec"><h2>⚙️ Ajustes</h2><span>organizado por categoria</span></div>';
   h += '<div class="ajustes-busca"><span>🔍</span><input id="buscaAjustes" placeholder="Pesquisar nos ajustes" oninput="filtrarAjustes(this.value)"></div>';
   h += '<div class="ajustes-atalhos">'+
-    [['conta','👤 Conta e sala'],['gemini','✦ Ponte do Gemini'],['projetos','🐙 Projetos e GitHub'],['convidados','👥 Convidados'],['notificacoes','🔔 Notificações'],
+    [['conta','👤 Conta e sala'],['gemini','✦ Ponte do Gemini'],['dados','🔌 Provedores e chaves'],['projetos','🐙 Projetos e GitHub'],['convidados','👥 Convidados'],['notificacoes','🔔 Notificações'],
      ['atualizacao','🔄 Atualização'],['mundo','🏢 Mundo'],['hotel','🏨 Hotel Aurora'],['aparencia','🎨 Aparência'],
      ['dados','🛡️ Dados e segurança'],['sobre','ℹ️ Sobre']].map(function(a){
        return '<button onclick="abrirCategoriaAjustes(\''+a[0]+'\')">'+a[1]+'</button>'; }).join('')+'</div>';
@@ -2555,29 +2987,39 @@ function viewAjustes(){
 
   var dados = salaSeguraHtml();
   dados += '<div class="sec"><h2>Chaves de resposta automática (opcional)</h2></div>';
-  dados += '<p class="note">Com essa chave (a chamada de API), os agentes daquela plataforma <b>respondem sozinhos e de verdade</b> na conversa geral e no mensageiro. '+
-    'A chave fica <b>só neste aparelho</b>: ela <b>nunca</b> vai para o servidor da sala, nunca entra na conversa, no mural nem em registro (log) — a chamada vai direto deste aparelho para o serviço oficial. '+
+  dados += '<p class="note">Com essa chave (a chamada de API), os agentes daquele provedor <b>respondem sozinhos e de verdade</b> na conversa geral e no mensageiro. '+
+    'A chave fica <b>só neste aparelho</b>: ela <b>nunca</b> vai para o servidor da sala, nunca entra na conversa, no mural, no diário nem em registro (log) — a chamada vai direto deste aparelho para o serviço oficial/compatível. '+
     'Contas Muse e ChatGPT comuns, sem chave, trabalham pelo <b>Copiar texto pronto</b> e pelo <b>Abrir conta</b>. '+
-    'No site, o navegador pode bloquear a chamada direta de algum provedor (segurança entre sites): aí o aplicativo avisa e o texto pronto continua valendo, sem fingir resposta.</p>';
-  [['gemini','Gemini (Google)','Google AI Studio'],
-   ['openai','ChatGPT (OpenAI)','platform.openai.com'],
-   ['anthropic','Claude (Anthropic)','console.anthropic.com']].forEach(function(pair){
-    dados += '<label>Chave do '+pair[1]+' (pegue em '+pair[2]+'; fica só no aparelho)</label>'+
-         '<input type="password" id="key_'+pair[0]+'" value="'+esc(k[pair[0]])+'" placeholder="cole sua chave (fica só no aparelho)" autocomplete="off">'+
-         '<label>Nome do modelo do '+pair[1]+' (copie igual ao do serviço)</label>'+
-         '<input id="model_'+pair[0]+'" value="'+esc(md[pair[0]])+'" placeholder="'+DEFAULT_MODELS[pair[0]]+'">'+
-         '<div class="actions"><button class="btn" onclick="testarProvedor(\''+pair[0]+'\')">🧪 Testar chave do '+pair[1]+'</button></div>'+
-         (S.settings.testeProvedor && S.settings.testeProvedor[pair[0]]
-           ? '<p class="note">'+esc(S.settings.testeProvedor[pair[0]])+'</p>' : '');
+    'Cada agente também pode ter <b>provedor, modelo e nível de raciocínio próprios</b> (toque nos ⋮ do agente em Contas). '+
+    'No site, o navegador pode bloquear a chamada direta de algum provedor (segurança entre sites): aí o aplicativo avisa em português, sem mostrar a chave, e o texto pronto continua valendo, sem fingir resposta.</p>';
+  Object.keys(C.PROVEDORES_API).forEach(function(id){
+    var prov = C.PROVEDORES_API[id];
+    dados += '<div class="sec"><h2>'+esc(prov.nome)+'</h2><span>'+
+      (k[id] ? 'chave salva neste aparelho' : 'sem chave')+'</span></div>';
+    if (prov.nota) dados += '<p class="note">'+esc(prov.nota)+'</p>';
+    if (prov.urlConfiguravel)
+      dados += '<label>Endereço base do serviço (ex.: https://exemplo.com/v1; Ollama/LM Studio pelo endereço do computador na rede)</label>'+
+        '<input id="url_'+id+'" value="'+esc(S.settings.urls.compativel || '')+'" placeholder="https://exemplo.com/v1" autocomplete="off">';
+    dados += '<label>Chave do '+esc(prov.nome)+' (pegue em '+esc(prov.ondePegar)+'; fica só no aparelho)</label>'+
+         '<input type="password" id="key_'+id+'" value="'+esc(k[id] || '')+'" placeholder="cole sua chave (fica só no aparelho)" autocomplete="off">'+
+         '<label>Nome do modelo do '+esc(prov.nome)+' (copie igual ao do serviço)</label>'+
+         '<input id="model_'+id+'" value="'+esc(md[id] || '')+'" placeholder="'+esc(DEFAULT_MODELS[id] || 'nome-do-modelo')+'">'+
+         '<label>Nível de raciocínio do '+esc(prov.nome)+' (onde o modelo suporta)</label>'+
+         '<select id="nivel_'+id+'">'+C.NIVEIS_RACIOCINIO.map(function(n){
+           return '<option value="'+n.id+'"'+(S.settings.raciocinio[id]===n.id?' selected':'')+'>'+n.nome+'</option>';
+         }).join('')+'</select>'+
+         '<div class="actions"><button class="btn" onclick="testarProvedor(\''+id+'\')">🧪 Testar chave do '+esc(prov.nome)+'</button></div>'+
+         (S.settings.testeProvedor && S.settings.testeProvedor[id]
+           ? '<p class="note">'+esc(S.settings.testeProvedor[id])+'</p>' : '');
   });
-  dados += '<div style="height:14px"></div><button class="btn-lime" style="width:100%" onclick="saveKeys()">Salvar chaves e modelos</button>';
+  dados += '<div style="height:14px"></div><button class="btn-lime" style="width:100%" onclick="saveKeys()">Salvar chaves, modelos e níveis</button>';
   dados += '<div class="sec"><h2>Cópia de segurança</h2></div>';
   dados += '<div class="actions"><button class="btn" onclick="exportBackup()">Guardar cópia (copiar o texto)</button>'+
        '<button class="btn" onclick="importModal()">Trazer cópia guardada</button></div>';
   dados += '<div class="sec"><h2>Dados</h2></div>';
   dados += '<div class="actions"><button class="btn" onclick="clearExamples()">Apagar agentes de exemplo</button>'+
        '<button class="btn" style="color:var(--danger)" onclick="wipeAll()">Apagar tudo</button></div>';
-  h += categoriaAjustes('dados','🛡️','Dados e segurança','Sala segura, chaves, cópia e apagar dados','dados seguranca sala segura credencial revogar chave api gemini chatgpt claude modelo copia backup apagar',dados,false);
+  h += categoriaAjustes('dados','🛡️','Dados e segurança','Sala segura, chaves, cópia e apagar dados','dados seguranca sala segura credencial revogar chave api provedor gemini chatgpt claude openrouter opencode zen go groq deepseek mistral compativel ollama lm studio modelo raciocinio copia backup apagar',dados,false);
 
   var sobre = '<p class="note">Agentes Superior v'+esc(versaoApp)+' · Cada conta no seu espaço separado · O aplicativo não lê saldo de conta nenhuma '+
     'e não mexe sozinho dentro das plataformas: quem conversa na conta é você, e a resposta automática de verdade é só com a sua chave de resposta automática.</p>';
@@ -2587,7 +3029,7 @@ function viewAjustes(){
 
 /* ---------- render / navegação ---------- */
 function render(){
-  var views = { contas:viewContas, chat:viewChat, escritorio:viewEscritorio, tarefas:viewTarefas, mural:viewMural, grade:viewGrade, ajustes:viewAjustes, convidado:viewConvidado, mensageiro:viewMensageiro, reuniao:viewReuniao };
+  var views = { contas:viewContas, chat:viewChat, escritorio:viewEscritorio, tarefas:viewTarefas, mural:viewMural, grade:viewGrade, ajustes:viewAjustes, convidado:viewConvidado, mensageiro:viewMensageiro, reuniao:viewReuniao, agentes:viewAgentes };
   if (guestSession && !previewMode && screen !== 'convidado' && screen !== 'escritorio') screen = 'convidado';
   // Na conversa, atualizar a tela não pode apagar o que o dono está escrevendo
   // nem puxar a conversa para o fim se ele estiver lendo mensagens antigas.
@@ -2624,7 +3066,7 @@ function render(){
     ? [['convidado','🎟️','Convidado']]
         .concat(C.guestCan(guestSessionGuest(),'mundo') ? [['escritorio','🏢','Escritório']] : [])
     : [['contas','👤','Contas'],['chat','💬','Conversa'],['escritorio','🏢','Escritório'],
-               ['tarefas','✓','Tarefas'],['mural','📌','Mural'],['grade','▦','Grade'],['ajustes','⚙','Ajustes']];
+               ['tarefas','✓','Tarefas'],['mural','📌','Mural'],['agentes','🤖','Agentes'],['grade','▦','Grade'],['ajustes','⚙','Ajustes']];
   document.getElementById('nav').innerHTML = items.map(function(it){
     return '<button class="'+(screen===it[0]?'on':'')+'" onclick="go(\''+it[0]+'\')">'+
       (it[0]==='tarefas'&&open?'<span class="badge">'+open+'</span>':'')+
@@ -2682,6 +3124,22 @@ function agentModal(id){
     return '<button style="background:'+c+'" class="'+(c===editingColor?'on':'')+'" onclick="pickColor(this,\''+c+'\')"></button>'; }).join('')+'</div>';
   h += '<label>Situação</label><select id="f_status"><option value="ativo"'+(!a||a.status!=='pausado'?' selected':'')+'>Ativo</option>'+
        '<option value="pausado"'+(a&&a.status==='pausado'?' selected':'')+'>Pausado</option></select>';
+  h += '<label>Provedor de resposta automática deste agente</label><select id="f_provedor">'+
+    '<option value=""'+(!a||!a.provedor?' selected':'')+'>Padrão da plataforma</option>'+
+    '<option value="nenhum"'+(a&&a.provedor==='nenhum'?' selected':'')+'>Nenhum (só texto pronto)</option>'+
+    Object.keys(C.PROVEDORES_API).map(function(id){
+      return '<option value="'+id+'"'+(a&&a.provedor===id?' selected':'')+'>'+
+        esc(C.PROVEDORES_API[id].nome)+(S.settings.keys[id]?' · chave salva':' · sem chave')+'</option>';
+    }).join('')+'</select>';
+  h += '<label>Modelo próprio (vazio = modelo de Ajustes)</label>'+
+    '<input id="f_modelo" value="'+esc(a?a.modelo||'':'')+'" placeholder="ex.: glm-5, gpt-4o-mini, claude-sonnet-4">';
+  h += '<label>Nível de raciocínio deste agente (onde o modelo suporta)</label><select id="f_raciocinio">'+
+    C.NIVEIS_RACIOCINIO.map(function(n){
+      return '<option value="'+n.id+'"'+((a?a.raciocinio||'padrao':'padrao')===n.id?' selected':'')+'>'+n.nome+'</option>';
+    }).join('')+'</select>';
+  h += '<label>Liberdade (criar até 10 tarefas próprias por missão/objetivo)</label><select id="f_liberdade">'+
+    '<option value="nao"'+(!a||!a.liberdade?' selected':'')+'>Desligada</option>'+
+    '<option value="sim"'+(a&&a.liberdade?' selected':'')+'>Ligada</option></select>';
   h += '<div class="rowbtns"><button class="btn-ghost" style="flex:1" onclick="closeModal()">Cancelar</button>'+
        '<button class="btn-lime" style="flex:1" onclick="saveAgent()">Salvar agente</button></div>';
   if (a) h += '<div class="rowbtns"><button class="btn" style="flex:1" onclick="copyBadge(\''+a.id+'\')">🪪 Copiar crachá do agente</button></div>';
@@ -2708,7 +3166,11 @@ function saveAgent(){
   var data = { name:name, platform:platform, slot:slot,
     role:document.getElementById('f_role').value,
     mission:document.getElementById('f_mission').value.trim(),
-    color:editingColor, status:document.getElementById('f_status').value, example:false };
+    color:editingColor, status:document.getElementById('f_status').value, example:false,
+    provedor:document.getElementById('f_provedor').value,
+    modelo:document.getElementById('f_modelo').value.trim(),
+    raciocinio:document.getElementById('f_raciocinio').value,
+    liberdade:document.getElementById('f_liberdade').value === 'sim' };
   if (editingId) Object.assign(agentById(editingId), data);
   else S.agents.push(Object.assign({ id:C.uid(), lastActive:null, created:Date.now() }, data));
   S.platform = platform; save(); closeModal(); render(); toast('Agente salvo');
@@ -2777,6 +3239,19 @@ function doImport(){
     if (!d.agents || !d.messages) throw new Error('formato');
     S = Object.assign(defaultState(), d);
     if (!Array.isArray(S.agentesRemovidos)) S.agentesRemovidos = [];
+    if (!S.settings.keys) S.settings.keys = {};
+    if (!S.settings.models) S.settings.models = {};
+    if (!S.settings.raciocinio) S.settings.raciocinio = {};
+    if (!S.settings.urls) S.settings.urls = { compativel:'' };
+    Object.keys(C.PROVEDORES_API).forEach(function(id){
+      if (S.settings.keys[id] === undefined) S.settings.keys[id] = '';
+      if (!S.settings.models[id]) S.settings.models[id] = DEFAULT_MODELS[id];
+      if (!S.settings.raciocinio[id]) S.settings.raciocinio[id] = 'padrao';
+    });
+    if (!Array.isArray(S.diario)) S.diario = [];
+    if (!S.projeto) S.projeto = { nome:'', arquivos:[], usarContexto:true, vinculadoEm:null };
+    if (!Array.isArray(S.hotelEventosProcessados)) S.hotelEventosProcessados = [];
+    (S.agents || []).forEach(function(a){ C.normalizarAgenteV398(a); });
     permitirReduzirBackup = true;
     save(); closeModal(); render(); toast('Cópia de segurança trazida de volta');
   } catch(e){ toast('Esse texto não é uma cópia de segurança válida'); }
@@ -2834,11 +3309,257 @@ function dispatchMission(mission){
   // automática, quando este aparelho está chamando o serviço de verdade.
   save(); render(); syncNow(false);
   runApiAgents(withApi, mission);
+  // v3.98 liberdade: agente com liberdade ligada cria as proprias
+  // tarefas (ate 10) a partir da missao. Com chave, a IA propoe de
+  // verdade; sem chave, propostas locais rotuladas aguardando aprovacao.
+  act.filter(function(a){ return a.liberdade; }).forEach(function(a){
+    criarTarefasLiberdade(a, mission, true);
+  });
   verificarPonteGemini(); verificarPonteFlow(); verificarPonteCanva();
 }
+/* ---------- v3.98: provedor por agente, fila, liberdade ---------- */
+var ocupadoAgente = {};   // so em memoria: quem esta chamando o servico agora
+var geracaoAgente = {};   // parar/forcar invalida a resposta que voltar depois
+function provedorDoAgente(a){
+  if (!a || a.provedor === 'nenhum') return null;
+  return a.provedor || (C.PLATFORMS[a.platform] || {}).api || null;
+}
 function apiFor(a){
-  var api = C.PLATFORMS[a.platform].api;
-  return (api && S.settings.keys[api]) ? api : null;
+  var prov = provedorDoAgente(a);
+  if (!prov || !S.settings.keys[prov]) return null;
+  if (prov === 'compativel' &&
+      !C.validarUrlCompativel(S.settings.urls.compativel).ok) return null;
+  return prov;
+}
+function modeloDoAgente(a, prov){
+  return ((a && a.modelo) || S.settings.models[prov] ||
+    DEFAULT_MODELS[prov] || '').trim();
+}
+function nivelDoAgente(a, prov){
+  return C.normalizarNivel((a && a.raciocinio && a.raciocinio !== 'padrao')
+    ? a.raciocinio : S.settings.raciocinio[prov]);
+}
+function registrarDiario(agentId, agentName, texto, origem){
+  var antes = S.diario.length;
+  S.diario = C.adicionarDiario(S.diario, { agentId:agentId || '',
+    agentName:agentName || '', texto:texto, origem:origem || 'trabalho' });
+  if (S.diario.length > antes) {
+    var entrada = S.diario[S.diario.length - 1];
+    S.messages.push({ id:C.uid(), from:'system', time:Date.now(),
+      text:'📓 Diário: ' + entrada.texto + ' [diario-sync:' +
+        btoa(unescape(encodeURIComponent(JSON.stringify(entrada)))) + ']' });
+  }
+}
+function sincronizarDiarioDaSala(){
+  var mudou = false;
+  S.messages.forEach(function(m){
+    var mm = String(m.text || '').match(/\[diario-sync:([A-Za-z0-9+/=]+)\]/);
+    if (!mm) return;
+    try {
+      var e = JSON.parse(decodeURIComponent(escape(atob(mm[1]))));
+      if (e && e.id && !S.diario.some(function(x){ return x.id === e.id; })) {
+        S.diario = C.adicionarDiario(S.diario, e); mudou = true;
+      }
+    } catch(err) {}
+  });
+  if (mudou) save();
+  return mudou;
+}
+// Entra na fila do agente (ou comeca ja, se livre e fila nao pausada).
+function enfileirarParaAgente(a, item){
+  C.normalizarAgenteV398(a);
+  var r = C.filaEnfileirar(a.fila, item);
+  a.fila = r.fila;
+  var comecou = !ocupadoAgente[a.id] &&
+    C.filaProxima(a.fila, a.filaPausada) &&
+    C.filaProxima(a.fila, a.filaPausada).id === r.item.id;
+  if (!comecou)
+    C.registrarPasso(a, 'na fila, posição ' + r.posicao + ': ' + item.texto);
+  save();
+  processarFilaAgente(a);
+  return { posicao:r.posicao, comecou:!!comecou, item:r.item };
+}
+function processarFilaAgente(a){
+  if (!a || ocupadoAgente[a.id]) return;
+  C.normalizarAgenteV398(a);
+  var item = C.filaProxima(a.fila, a.filaPausada);
+  if (!item) return;
+  a.fila = C.filaRemover(a.fila, item.id);
+  executarItemFila(a, item);
+}
+function executarItemFila(a, item){
+  var prov = apiFor(a);
+  if (!prov) {
+    // Sem chave agora: o item volta para a frente da fila, nao some.
+    a.fila.unshift(item);
+    C.registrarPasso(a, 'sem chave do provedor: item guardado na fila para texto pronto');
+    save(); render(); return;
+  }
+  ocupadoAgente[a.id] = true;
+  var minhaGeracao = (geracaoAgente[a.id] || 0) + 1;
+  geracaoAgente[a.id] = minhaGeracao;
+  S.localActivity[a.id] = { kind:'respondendo', detail:'', since:Date.now() };
+  C.registrarPasso(a, 'começou: ' + item.texto);
+  C.registrarPasso(a, 'chamando ' + C.PROVEDORES_API[prov].nome +
+    ' (modelo ' + modeloDoAgente(a, prov) + ', raciocínio ' +
+    nivelDoAgente(a, prov) + ')');
+  save(); render();
+  publishPresence(a.id, 'respondendo', 'escrevendo a resposta');
+  callApi(a, item.texto, item.promptPronto || null).then(function(text){
+    if (geracaoAgente[a.id] !== minhaGeracao) return; // parado/forçado
+    C.registrarPasso(a, 'resposta recebida e publicada na Sala');
+    S.messages.push({ id:C.uid(), from:'agent', agentId:a.id,
+      agentName:a.name, role:a.role, time:Date.now(),
+      text:item.direta ? C.marcarDireta(text, a.id) : text });
+    chegouMensagemDaSala(S.messages[S.messages.length - 1]);
+    registrarDiario(a.id, a.name,
+      'Respondeu: ' + String(item.texto).slice(0, 120), 'resposta');
+  }).catch(function(e){
+    if (geracaoAgente[a.id] !== minhaGeracao) return;
+    C.registrarPasso(a, 'não conseguiu responder: ' + e.message);
+    var aviso = '⚠️ ' + a.name + ' (' + C.PROVEDORES_API[prov].nome +
+      ') não conseguiu responder sozinho: ' + e.message +
+      ' Use o Copiar texto pronto ou confira a chave/modelo em Ajustes.';
+    S.messages.push({ id:C.uid(), from:'system', time:Date.now(),
+      text:item.direta ? C.marcarDireta(aviso, a.id) : aviso });
+    registrarDiario(a.id, a.name, 'Falha ao responder: ' + e.message, 'erro');
+  }).then(function(){
+    if (geracaoAgente[a.id] !== minhaGeracao) return; // outro trabalho assumiu
+    ocupadoAgente[a.id] = false;
+    delete S.localActivity[a.id];
+    publishPresence(a.id, 'ativo', 'livre');
+    save(); render(); syncNow(false);
+    processarFilaAgente(a);
+  });
+}
+// Parar o trabalho atual SEM pausar a fila: a resposta que voltar
+// depois e descartada aqui (a chamada ja enviada pode terminar no
+// servico, mas nao entra na Sala). O proximo da fila comeca.
+function pararAgente(id, silencioso){
+  var a = agentById(id); if (!a) return;
+  if (!ocupadoAgente[id]) {
+    if (!silencioso) toast(a.name + ' não está trabalhando agora');
+    return;
+  }
+  geracaoAgente[id] = (geracaoAgente[id] || 0) + 1;
+  ocupadoAgente[id] = false;
+  delete S.localActivity[id];
+  C.registrarPasso(a, 'parado pelo dono (a fila continua)');
+  publishPresence(id, 'ativo', 'livre');
+  registrarDiario(id, a.name, 'Trabalho parado pelo dono; fila continuou.', 'dono');
+  save(); render(); syncNow(false);
+  if (!silencioso) toast('⏹ ' + a.name + ' parado. A fila dele continua.');
+  processarFilaAgente(a);
+}
+function mandarAgoraFila(agentId, itemId){
+  var a = agentById(agentId); if (!a) return;
+  a.fila = C.filaPromover(a.fila, itemId);
+  C.registrarPasso(a, 'dono mandou forçar/mandar agora um item da fila');
+  save();
+  if (ocupadoAgente[agentId]) pararAgente(agentId, true);
+  else processarFilaAgente(a);
+  render();
+  toast('⚡ Mandado agora para @' + a.name);
+}
+function removerItemFila(agentId, itemId){
+  var a = agentById(agentId); if (!a) return;
+  a.fila = C.filaRemover(a.fila, itemId);
+  save(); render(); toast('Item tirado da fila de @' + a.name);
+}
+function alternarPausaFila(agentId){
+  var a = agentById(agentId); if (!a) return;
+  a.filaPausada = !a.filaPausada;
+  C.registrarPasso(a, a.filaPausada
+    ? 'fila pausada pelo dono (o trabalho atual termina)'
+    : 'fila retomada pelo dono');
+  save(); render();
+  toast(a.filaPausada ? '⏸ Fila de @' + a.name + ' pausada'
+                      : '▶ Fila de @' + a.name + ' retomada');
+  if (!a.filaPausada) processarFilaAgente(a);
+}
+function alternarLiberdade(agentId){
+  var a = agentById(agentId); if (!a) return;
+  a.liberdade = !a.liberdade;
+  C.registrarPasso(a, 'liberdade ' + (a.liberdade ? 'ligada' : 'desligada') +
+    ' pelo dono');
+  registrarDiario(agentId, a.name,
+    'Liberdade ' + (a.liberdade ? 'ligada' : 'desligada') + ' pelo dono.', 'dono');
+  save(); render(); syncNow(false);
+  toast('🕊️ Liberdade de @' + a.name + ': ' +
+    (a.liberdade ? 'ligada (cria até 10 tarefas próprias por missão/objetivo)'
+                 : 'desligada'));
+}
+// Liberdade: ate 10 tarefas proprias a partir do objetivo/missao.
+function criarTarefasLiberdade(a, objetivo, silencioso){
+  objetivo = String(objetivo || '').trim();
+  if (!a || !objetivo) { if (!silencioso) toast('Escreva o objetivo'); return; }
+  var jaTem = S.tasks.some(function(t){
+    return t.agentId === a.id && t.origemLiberdade &&
+      t.mission === objetivo.slice(0, 300) && t.aguardandoAprovacao; });
+  if (jaTem) {
+    if (!silencioso) toast('@' + a.name + ' já tem propostas aguardando aprovação para esse objetivo');
+    return;
+  }
+  var prov = apiFor(a);
+  var publicar = function(titulos, origem){
+    var novas = C.tarefasLiberdade(objetivo, a, titulos, origem);
+    S.tasks = S.tasks.concat(novas);
+    C.registrarPasso(a, 'criou ' + novas.length + ' tarefa(s) própria(s) (' +
+      (origem === 'ia' ? 'proposta da IA' : 'proposta local sem IA') +
+      '), aguardando aprovação');
+    S.messages.push({ id:C.uid(), from:'system', time:Date.now(),
+      text:'🕊️ Liberdade de @' + a.name + ': ' + novas.length +
+        ' tarefa(s) própria(s) criada(s) a partir de "' +
+        objetivo.slice(0, 120) + '" (' +
+        (origem === 'ia'
+          ? 'propostas pela IA de verdade, pelo provedor dele'
+          : 'propostas LOCAIS do aplicativo, sem chave de IA — não foi uma IA que criou') +
+        '). Aguardando sua aprovação no Painel dos agentes ou no quadro de tarefas.' });
+    registrarDiario(a.id, a.name, 'Liberdade: ' + novas.length +
+      ' tarefa(s) própria(s) aguardando aprovação (' + origem + ').', 'liberdade');
+    save(); render(); syncNow(false);
+    if (!silencioso) toast('🕊️ ' + novas.length + ' tarefa(s) de @' + a.name +
+      ' aguardando sua aprovação');
+  };
+  if (!prov) { publicar(C.propostasLocaisLiberdade(objetivo, a), 'proposta-local'); return; }
+  C.registrarPasso(a, 'criando tarefas próprias com a IA (' +
+    C.PROVEDORES_API[prov].nome + ')');
+  save(); render();
+  callApi(a, objetivo,
+    'Você tem liberdade para criar suas próprias tarefas neste objetivo: "' +
+    objetivo + '". Como ' + a.name + ' (' + C.roleLabel(a.role) +
+    '), liste no máximo ' + C.LIBERDADE_MAX_TAREFAS +
+    ' tarefas concretas, na ordem de fazer, uma por linha começando com "- ", ' +
+    'sem explicação antes ou depois. Cada tarefa curta e acionável.')
+  .then(function(texto){
+    var titulos = C.extrairTarefasResposta(texto);
+    if (!titulos.length) throw new Error('a IA não devolveu lista de tarefas');
+    publicar(titulos, 'ia');
+  }).catch(function(e){
+    C.registrarPasso(a, 'não conseguiu criar tarefas com a IA: ' + e.message);
+    S.messages.push({ id:C.uid(), from:'system', time:Date.now(),
+      text:'⚠️ Liberdade de @' + a.name + ': a IA não conseguiu propor ' +
+        'tarefas (' + e.message + '). Nada foi inventado no lugar.' });
+    save(); render(); syncNow(false);
+    if (!silencioso) toast('⚠️ ' + e.message);
+  });
+}
+function aprovarProposta(taskId){
+  var t = S.tasks.find(function(x){ return x.id === taskId; });
+  if (!t) return;
+  t.aguardandoAprovacao = false; t.updatedAt = Date.now();
+  registrarDiario(t.agentId, t.agentName || '',
+    'Proposta aprovada pelo dono: ' + t.title, 'dono');
+  save(); render(); syncNow(false);
+  toast('✅ Proposta aprovada: entra no quadro como A fazer');
+}
+function recusarProposta(taskId){
+  var t = S.tasks.find(function(x){ return x.id === taskId; });
+  S.tasks = S.tasks.filter(function(x){ return x.id !== taskId; });
+  if (t) registrarDiario(t.agentId, t.agentName || '',
+    'Proposta recusada pelo dono: ' + t.title, 'dono');
+  save(); render(); syncNow(false);
+  toast('❌ Proposta recusada e tirada do quadro');
 }
 function copyPrompt(agentId, mission){
   var a = agentById(agentId);
@@ -3265,7 +3986,7 @@ function syncSecure(manual){
       return Promise.all(pushes);
     }).then(function(){
       teamStatus = { state:'conectado', when:Date.now(), msg:secureState.msg };
-      sondarV397(); sincronizarReunioesDaSala();
+      sondarV397(); sincronizarReunioesDaSala(); sincronizarDiarioDaSala();
       verificarPonteGemini(); verificarPonteFlow(); verificarPonteCanva();
       save(); syncing = false;
       var busy = document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName);
@@ -3713,35 +4434,62 @@ function contractModal(){
     'Sem credencial individual ativa, a sala não lê nem escreve nada.')+
     '</div><div class="rowbtns"><button class="btn-ghost" style="flex:1" onclick="closeModal()">Fechar</button></div>');
 }
-function callApi(a, mission, promptPronto){
-  var api = apiFor(a), key = S.settings.keys[api];
-  var model = (S.settings.models[api]||DEFAULT_MODELS[api]).trim();
+function contextoMemoriaProjeto(){
+  var partes = [];
+  var memoria = C.memoriaAdaptativaTexto(S.diario, S.tasks,
+    S.resumoConversa, 1400);
+  if (memoria) partes.push(memoria);
+  if (S.projeto && S.projeto.usarContexto !== false && S.projeto.nome) {
+    var proj = C.contextoProjetoTexto(S.projeto, 5000);
+    if (proj) partes.push(proj);
+  }
+  return partes.join('\n\n');
+}
+function callApi(a, mission, promptPronto, opcoes){
+  var prov = apiFor(a);
+  if (!prov) {
+    var escolhido = provedorDoAgente(a);
+    var motivo = !escolhido
+      ? 'este agente está sem provedor de resposta automática (texto pronto)'
+      : escolhido === 'compativel' && S.settings.keys.compativel
+        ? 'o endereço da Outra API compatível está faltando ou inválido em Ajustes'
+        : 'falta a chave do ' + C.PROVEDORES_API[escolhido].nome +
+          ' em Ajustes (fica só neste aparelho)';
+    return Promise.reject(new Error(motivo));
+  }
+  var key = S.settings.keys[prov];
+  var model = modeloDoAgente(a, prov);
+  if (!model) return Promise.reject(new Error(
+    'falta o nome do modelo do ' + C.PROVEDORES_API[prov].nome +
+    ' em Ajustes'));
+  var nivel = nivelDoAgente(a, prov);
   var system = 'Você é '+a.name+', agente da equipe com função de '+a.role+'. '+
     (a.mission ? 'Missão permanente: '+a.mission+' ' : '')+
-    'Responda em português, direto ao ponto, fazendo só a sua parte e construindo sobre o que os colegas já disseram, sem repetir.';
+    'Responda em português, direto ao ponto, fazendo só a sua parte e construindo sobre o que os colegas já disseram, sem repetir. '+
+    'Nunca peça nem publique senha, chave ou credencial.';
   var user = promptPronto || ('Missão do dono: '+mission+'\n\nConversa da equipe até aqui:\n'+
     C.contextText(S.messages, 14)+'\n\nAgora responda como '+a.name+' ('+a.role+').');
-  if (api==='gemini') return chamarGemini(key, model, system, user);
-  var url, headers = {'Content-Type':'application/json'}, body;
-  if (api==='openai') {
-    url = 'https://api.openai.com/v1/chat/completions';
-    headers['Authorization'] = 'Bearer '+key;
-    body = JSON.stringify({ model:model, messages:[
-      {role:'system',content:system},{role:'user',content:user}] });
-  } else {
-    url = 'https://api.anthropic.com/v1/messages';
-    headers['x-api-key'] = key; headers['anthropic-version'] = '2023-06-01';
-    // Chamada direta do navegador/site ao servico oficial da Anthropic.
-    headers['anthropic-dangerous-direct-browser-access'] = 'true';
-    body = JSON.stringify({ model:model, max_tokens:1200, system:system,
-      messages:[{role:'user',content:user}] });
+  if (!(opcoes && opcoes.semContexto)) {
+    var ctx = contextoMemoriaProjeto();
+    if (ctx) user += '\n\nMemória e projeto da equipe (contexto):\n' + ctx;
   }
-  return httpPost(url, headers, body).then(function(r){
+  if (prov === 'gemini') return chamarGemini(key, model, system, user, nivel);
+  var chamada = C.montarChamadaProvedor(prov, { chave:key, modelo:model,
+    nivel:nivel, urlBase:S.settings.urls.compativel, system:system,
+    user:user, sessao:'agentes-superior-' + (a.id || 'equipe') });
+  if (!chamada || chamada.erro)
+    return Promise.reject(new Error((chamada && chamada.erro) ||
+      'provedor desconhecido'));
+  return httpPost(chamada.url, chamada.headers,
+    JSON.stringify(chamada.body)).then(function(r){
     var j; try { j = JSON.parse(r.text); } catch(e){ j = null; }
     // Erro em portugues e SEM a chave (nunca vai para tela/log/sala).
-    if (!r.ok || !j) throw new Error(C.provedorErroPt(api, r.status, r.text, key));
-    if (api==='openai') return j.choices[0].message.content;
-    return j.content.map(function(c){return c.text||'';}).join('');
+    if (!r.ok || !j) throw new Error(C.provedorErroPt(prov, r.status, r.text, key));
+    var texto = C.extrairTextoResposta(prov, j);
+    if (!texto.trim()) throw new Error('o ' +
+      C.PROVEDORES_API[prov].nome + ' respondeu vazio (modelo ' + model +
+      '). Confira o nome do modelo em Ajustes ou tente de novo.');
+    return texto;
   });
 }
 
@@ -3755,24 +4503,20 @@ function erroGemini(status, corpo){
   return e;
 }
 var ultimaProvaGemini = null;
-function chamarGeminiModelo(key, model, system, user){
-  var url = 'https://generativelanguage.googleapis.com/v1beta/models/' +
-    encodeURIComponent(model) + ':generateContent';
-  var body = JSON.stringify({ systemInstruction:{parts:[{text:system}]},
-    contents:[{role:'user',parts:[{text:user}]}],
-    generationConfig:{ maxOutputTokens:1600 } });
-  return httpReq('POST', url,
-    {'Content-Type':'application/json','x-goog-api-key':key}, body)
+function chamarGeminiModelo(key, model, system, user, nivel){
+  var chamada = C.montarChamadaProvedor('gemini', { chave:key,
+    modelo:model, nivel:nivel || 'padrao', system:system, user:user });
+  return httpReq('POST', chamada.url, chamada.headers,
+    JSON.stringify(chamada.body))
   .then(function(r){
     var j; try { j = JSON.parse(r.text); } catch(e){ j = null; }
     if (!r.ok || !j) throw erroGemini(r.status, r.text);
     ultimaProvaGemini = { modelo:model, versaoModelo:j.modelVersion || model,
       servico:'generativelanguage.googleapis.com (serviço oficial do Google)',
       quando:Date.now() };
-    var cand = j.candidates && j.candidates[0];
-    var texto = cand && cand.content && cand.content.parts ?
-      cand.content.parts.map(function(p){ return p.text || ''; }).join('') : '';
+    var texto = C.extrairTextoResposta('gemini', j);
     if (!texto.trim()) {
+      var cand = j.candidates && j.candidates[0];
       var motivo = (j.promptFeedback && j.promptFeedback.blockReason) ||
         (cand && cand.finishReason) || '';
       throw erroGemini(400, JSON.stringify({error:{message:'resposta vazia ' + motivo}}));
@@ -3780,7 +4524,7 @@ function chamarGeminiModelo(key, model, system, user){
     return texto;
   });
 }
-function chamarGemini(key, modelSalvo, system, user){
+function chamarGemini(key, modelSalvo, system, user, nivel){
   if (!key) return Promise.reject(erroGemini(400,
     JSON.stringify({error:{status:'API_KEY_INVALID',message:'API key not valid'}})));
   return httpReq('GET',
@@ -3799,15 +4543,13 @@ function chamarGemini(key, modelSalvo, system, user){
       if (i >= candidatos.length) throw ultimoErro ||
         erroGemini(404, JSON.stringify({error:{message:'model not found'}}));
       var model = candidatos[i++];
-      return chamarGeminiModelo(key, model, system, user).then(function(texto){
+      return chamarGeminiModelo(key, model, system, user, nivel).then(function(texto){
         if (S.settings.models.gemini !== model) {
           S.settings.models.gemini = model; save();
         }
         return texto;
       }).catch(function(e){
         ultimoErro = e;
-        // So troca de modelo quando o problema e o modelo; chave,
-        // credito e internet param na hora com o motivo certo.
         if (e.tipoGemini === 'modelo') return tentar();
         throw e;
       });
@@ -3816,31 +4558,14 @@ function chamarGemini(key, modelSalvo, system, user){
   });
 }
 function runApiAgents(list, mission){
-  var i = 0;
-  function next(){
-    if (i >= list.length) { render(); syncNow(false); return; }
-    var a = list[i++];
-    // Estado REAL: este aparelho está chamando o serviço oficial agora,
-    // então o agente aparece "está respondendo..." aqui e na sala.
-    S.localActivity[a.id] = { kind:'respondendo', detail:'', since:Date.now() };
-    render();
-    publishPresence(a.id, 'respondendo', 'escrevendo a resposta');
-    callApi(a, mission).then(function(text){
-      delete S.localActivity[a.id];
-      S.messages.push({ id:C.uid(), from:'agent', agentId:a.id, agentName:a.name,
-        role:a.role, text:text, time:Date.now() });
-      chegouMensagemDaSala(S.messages[S.messages.length-1]);
-      save(); publishPresence(a.id, 'ativo', 'livre'); next();
-    }).catch(function(e){
-      delete S.localActivity[a.id];
-      S.messages.push({ id:C.uid(), from:'system', time:Date.now(),
-        text:'⚠️ '+a.name+' ('+C.PLATFORMS[a.platform].name+') não conseguiu responder sozinho. '+
-             'Confira a chave e o nome do modelo em Ajustes, ou use o Copiar texto pronto. '+
-             'Detalhe técnico do erro: '+e.message });
-      save(); publishPresence(a.id, 'ativo', 'livre'); next();
-    });
-  }
-  next();
+  // v3.98: cada agente tem a fila dele. Ocupado nao recebe chamada
+  // paralela: a missao espera na ordem, e o dono pode mandar
+  // agora/forcar, parar (sem pausar a fila) ou pausar/retomar.
+  (list || []).forEach(function(a){
+    var r = enfileirarParaAgente(a, { texto:mission, tipo:'missao' });
+    if (!r.comecou)
+      toast('⏳ Missão na fila de @' + a.name + ' (posição ' + r.posicao + ')');
+  });
 }
 
 
@@ -5252,8 +5977,9 @@ function guestEnviarAnexo(input){
 function githubLimparSegredos(txt){
   var s = String(txt || '');
   var segredos = [S.settings.github && S.settings.github.token, S.settings.team.code,
-    S.settings.team.donoCredencial, S.settings.keys.gemini, S.settings.keys.openai,
-    S.settings.keys.anthropic];
+    S.settings.team.donoCredencial]
+    .concat(Object.keys(C.PROVEDORES_API).map(function(id){
+      return S.settings.keys[id]; }));
   segredos.forEach(function(x){ if (x && x.length >= 6) s = s.split(x).join('[removido]'); });
   return s.replace(/(gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})/g, '[removido]');
 }
@@ -5770,12 +6496,19 @@ function guestGithubEnviar(){
 }
 
 /* ---------- ajustes ---------- */
-function testarProvedor(provedor){
+function lerCamposProvedor(provedor){
   var campoChave = document.getElementById('key_' + provedor);
   var campoModelo = document.getElementById('model_' + provedor);
+  var campoNivel = document.getElementById('nivel_' + provedor);
+  var campoUrl = document.getElementById('url_' + provedor);
   if (campoChave) S.settings.keys[provedor] = campoChave.value.trim();
   if (campoModelo) S.settings.models[provedor] =
     campoModelo.value.trim() || DEFAULT_MODELS[provedor];
+  if (campoNivel) S.settings.raciocinio[provedor] = campoNivel.value;
+  if (campoUrl) S.settings.urls.compativel = campoUrl.value.trim();
+}
+function testarProvedor(provedor){
+  lerCamposProvedor(provedor);
   if (!S.settings.testeProvedor) S.settings.testeProvedor = {};
   var nome = C.PROVEDORES_API[provedor].nome;
   if (!S.settings.keys[provedor]) {
@@ -5783,17 +6516,29 @@ function testarProvedor(provedor){
       'Nenhuma chave colada ainda para o ' + nome + '.';
     save(); render(); return;
   }
+  if (provedor === 'compativel') {
+    var v = C.validarUrlCompativel(S.settings.urls.compativel);
+    if (!v.ok) {
+      S.settings.testeProvedor[provedor] = '⚠️ Endereço inválido: ' + v.erro;
+      save(); render(); return;
+    }
+    if (!S.settings.models.compativel) {
+      S.settings.testeProvedor[provedor] =
+        '⚠️ Cole também o nome do modelo do serviço compatível.';
+      save(); render(); return;
+    }
+  }
   S.settings.testeProvedor[provedor] = 'Testando a chave do ' + nome +
-    ' com uma chamada curta ao serviço oficial...';
+    ' com uma chamada curta ao serviço oficial/compatível...';
   save(); render();
-  var agenteTeste = { name:'Teste', role:'Agente',
-    platform: provedor === 'openai' ? 'chatgpt'
-      : provedor === 'anthropic' ? 'claude' : 'gemini', mission:'' };
-  callApi(agenteTeste, 'teste', 'Responda só: pronto')
+  var agenteTeste = { name:'Teste', role:'Agente', platform:'muse',
+    provedor:provedor, modelo:'', raciocinio:'padrao', mission:'' };
+  callApi(agenteTeste, 'teste', 'Responda só: pronto', { semContexto:true })
   .then(function(){
     S.settings.testeProvedor[provedor] = '✅ Chave do ' + nome +
-      ' certa: o serviço oficial respondeu ao teste. Agentes dessa ' +
-      'plataforma respondem sozinhos na conversa e no mensageiro.';
+      ' certa: o serviço respondeu ao teste (modelo ' +
+      (S.settings.models[provedor] || DEFAULT_MODELS[provedor]) +
+      '). Agentes desse provedor respondem sozinhos na conversa e no mensageiro.';
     save(); render(); toast('✅ Chave do ' + nome + ' certa');
   }).catch(function(e){
     S.settings.testeProvedor[provedor] = '⚠️ Teste do ' + nome +
@@ -5870,15 +6615,13 @@ function receberRespostaRecuperacao(d){
   toast(d.texto || 'Pronto ✅');
 }
 function saveKeys(){
-  ['gemini','openai','anthropic'].forEach(function(k){
-    S.settings.keys[k] = document.getElementById('key_'+k).value.trim();
-    S.settings.models[k] = document.getElementById('model_'+k).value.trim() || DEFAULT_MODELS[k];
-  });
-  save(); toast('Chaves salvas neste aparelho');
+  Object.keys(C.PROVEDORES_API).forEach(lerCamposProvedor);
+  save(); render(); toast('Chaves, modelos e níveis salvos só neste aparelho');
 }
 function exportBackup(){
   var copy = JSON.parse(JSON.stringify(S));
-  copy.settings = { keys:{gemini:'',openai:'',anthropic:''}, models:S.settings.models,
+  copy.settings = { keys:chavesVazias(), models:S.settings.models,
+    raciocinio:S.settings.raciocinio, urls:{compativel:''},
     flowBridge:{ ligado:S.settings.flowBridge.ligado !== false, processados:{}, pendentes:{},
       iniciado:true },
     team:{ code:'', supabaseUrl:S.settings.team.supabaseUrl, anonKey:'', donoCredencial:'', credenciais:{}, participantes:[], convidados:[], convidadosSqlPendente:false, seguro:{ etapa:'desconhecida', registrado:false } } };
@@ -5919,6 +6662,30 @@ if (previewMode) {
     estado:'acontecendo', criadaEm:now-1800000, iniciadaEm:now-900000,
     encerradaEm:null, decisoes:[], ata:'', atualizadoEm:now-900000 }];
   if (previewMode === 'mensageiro') S.mensageiroCom = S.agents[1].id;
+  if (previewMode === 'agentes') {
+    // Previa simulada e rotulada da v3.98: liberdade, fila, passos
+    // publicos, proposta local sem IA, projeto e diario de exemplo.
+    S.agents[1].liberdade = true;
+    S.agents[1].provedor = 'opencode-go'; S.agents[1].modelo = 'glm-5';
+    S.agents[1].raciocinio = 'alto';
+    S.agents[1].fila = [{ id:'fila-previa', texto:'Conferir o botão de baixar no celular',
+      tipo:'direta', direta:true, forcado:false, criado:now-60000 }];
+    C.registrarPasso(S.agents[1], 'começou: ligar o botão de baixar', now-120000);
+    C.registrarPasso(S.agents[1], 'chamando OpenCode Go (modelo glm-5, raciocínio alto)', now-110000);
+    S.tasks = S.tasks.concat(C.tarefasLiberdade(
+      'deixar a página do jogo pronta', S.agents[2],
+      C.propostasLocaisLiberdade('deixar a página do jogo pronta', S.agents[2]).slice(0, 3),
+      'proposta-local'));
+    S.agents[2].liberdade = true;
+    S.projeto = { nome:'meu-jogo (exemplo da prévia)', usarContexto:true,
+      vinculadoEm:now-3600000, arquivos:[
+        { nome:'src/app.js', tamanho:42000, trecho:'// exemplo', quando:now-3600000 },
+        { nome:'README.md', tamanho:3000, trecho:'# exemplo', quando:now-3600000 }] };
+    S.diario = C.adicionarDiario([], { agentName:'Gerente',
+      texto:'Exemplo da prévia: página aprovada, falta testar no celular.',
+      origem:'previa', time:now-1800000 });
+    screen = 'agentes';
+  }
   S.messages = [
     {id:'p1',from:'owner',text:'Equipe, missão: criar a página para baixar o jogo, bonita e pronta para os amigos baixarem.',time:now-900000},
     {id:'p2',from:'system',text:'Missão dividida em 4 partes. Gerente, Programador, Visual, Revisor trabalha(m) pela conta (sem chave de resposta automática): copie o texto pronto, cole na conta aberta e registre o retorno aqui.',time:now-899000,mission:'criar a página para baixar o jogo',agentIds:S.agents.map(function(a){return a.id;})},
@@ -6126,6 +6893,13 @@ if (previewMode) {
   if (telaPrevia) screen = telaPrevia;
 }
 save(); render();
+// v3.98: fila que ficou esperando antes de fechar o aplicativo
+// continua ao abrir (so agente com chave e fila nao pausada).
+if (!previewMode) setTimeout(function(){
+  S.agents.forEach(function(a){
+    if (a.fila && a.fila.length && apiFor(a)) processarFilaAgente(a);
+  });
+}, 1200);
 // v3.87: pre-carrega o joguinho escondido, com o aplicativo ja aberto
 // e ocioso, para o clique em Escritorio abrir direto no jogo.
 if (!previewMode) preCarregarHotel();
