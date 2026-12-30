@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Hotel Aurora</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body class="sem-conta">
+<div id="deitar" role="alert"><span aria-hidden="true"></span><strong>Deite o celular</strong>O hotel funciona com a tela na horizontal.</div>
+<canvas id="cena" tabindex="0" aria-label="Sala isométrica. Clique no chão para andar. Clique no avatar ou pressione Enter para ver ações." aria-controls="gestos" aria-expanded="false"></canvas>
+<div id="baloes" role="log" aria-label="Conversa"></div>
+<header id="titulo"><button id="logo" type="button" title="Vista do hotel" aria-label="Hotel Aurora, vista do hotel"></button><strong></strong><small></small><button id="configurar">Configurar sala</button> <button data-painel="ajuda">Atalhos</button></header>
+<p id="aviso" role="status"></p>
+
+<section id="movel" class="janela" hidden aria-label="Móvel selecionado">
+  <h2></h2><p></p>
+  <div class="acoes">
+    <button data-acao="usar">Usar</button><button data-acao="girar">Girar</button>
+    <button data-acao="mover">Mover</button><button data-acao="guardar">Recolher</button>
+  </div>
+</section>
+
+<section id="wired" class="janela" hidden aria-label="Mobis Wired">
+  <header><h2>Mobis Wired</h2><button class="fechar" aria-label="Fechar">×</button></header>
+  <form></form>
+</section>
+
+<div id="wired-boss" hidden aria-live="polite"></div>
+<aside id="wired-placar" class="janela" hidden aria-label="Placar Wired"></aside>
+<button id="wired-pular-cena" type="button" hidden>Pular cena</button>
+<div id="wired-fala-cine" hidden role="status"></div>
+<section id="wired-ui" class="janela" hidden aria-label="Interface Wired">
+  <header><h2></h2><button class="fechar" type="button" aria-label="Fechar">×</button></header>
+  <div class="corpo"></div>
+</section>
+
+<section id="catalogo" class="painel" hidden aria-label="Catálogo de móveis">
+  <div id="caderno">
+    <h2 id="pagina"></h2>
+    <div id="itens" class="grade"></div>
+    <form id="compra">
+      <span>Preço: <strong id="preco-item"></strong></span>
+      <label>Quantidade <input type="number" name="n" min="1" max="100" value="1" required></label>
+      <label class="inline-cb"><input type="checkbox" name="usarBc"> Usar BC</label>
+      <label class="inline-cb"><input type="checkbox" name="ehPresente"> Presente</label>
+      <input name="paraPresente" placeholder="Para quem?" maxlength="18" hidden>
+      <button>Comprar</button>
+    </form>
+  </div>
+  <div id="indice">
+    <header><h2>Catálogo</h2><button class="fechar" aria-label="Fechar">×</button></header>
+    <input type="search" id="busca" placeholder="Buscar móvel" aria-label="Buscar em todos os móveis">
+    <nav id="paginas" aria-label="Páginas do catálogo"></nav>
+  </div>
+</section>
+
+<section id="inventario" class="janela painel" hidden aria-label="Inventário">
+  <header><h2>Inventário</h2><button class="fechar" aria-label="Fechar">×</button></header>
+  <input type="search" id="busca-inventario" placeholder="Buscar no inventário" aria-label="Buscar no inventário">
+  <div id="guardados" class="grade"></div>
+  <button id="colocar">Colocar na sala</button>
+  <div id="vazio"><p></p><button data-painel="catalogo">Abrir catálogo</button></div>
+</section>
+
+<!-- Prévia do móvel, usada pelo catálogo e pelo inventário -->
+<div id="vitrine"><canvas aria-hidden="true"></canvas><h3></h3><p></p></div>
+
+<section id="roupas" class="janela painel" hidden aria-label="Seu visual">
+  <header><h2>Seu visual</h2><button class="fechar" aria-label="Fechar">×</button></header>
+  <nav id="tipos" aria-label="Partes do visual"></nav>
+  <div class="visual-corpo">
+    <nav id="subtipos" aria-label="Tipo de peça"></nav>
+    <div class="visual-pecas">
+      <div id="pecas" class="grade" aria-label="Peças"></div>
+      <p id="carregamento-visual" role="status" hidden></p>
+    </div>
+    <div id="cores" aria-label="Cores da peça"></div>
+    <div id="guarda-roupa" hidden aria-label="Guarda-roupa, 10 espaços"></div>
+    <aside class="espelho" aria-label="Seu personagem">
+      <div class="visual-palco">
+        <canvas id="previa" width="80" height="120" aria-label="Prévia do avatar"></canvas>
+        <button type="button" data-virar="-1" data-icone="seta" title="Girar para a esquerda" aria-label="Girar para a esquerda"></button>
+        <button type="button" data-virar="1" data-icone="seta" title="Girar para a direita" aria-label="Girar para a direita"></button>
+      </div>
+      <div class="visual-acoes">
+        <button id="desfazer-visual" type="button" data-icone="desfazer" title="Voltar ao visual salvo" aria-label="Voltar ao visual salvo"></button>
+        <button id="limpar-visual" type="button" data-icone="lixeira" title="Tirar cabelo, sapato e acessórios" aria-label="Tirar cabelo, sapato e acessórios"></button>
+        <button id="sortear" type="button" data-icone="dado" title="Sortear visual" aria-label="Sortear visual"></button>
+      </div>
+      <button id="salvar-visual" type="button">Salvar visual</button>
+    </aside>
+  </div>
+  <div class="visual-rodape"><label>Nome <input id="nome" maxlength="18"></label><label>Lema <input id="lema" maxlength="38" placeholder="Seu lema"></label></div>
+</section>
+
+<section id="salas" class="janela painel" hidden aria-label="Navegador de salas">
+  <header><h2>Navegador</h2><button class="fechar" aria-label="Fechar">×</button></header>
+  <nav id="abas" aria-label="Listas de salas"><button data-aba="mundo">Meu Mundo</button><button data-aba="todas">Todas as salas</button><button data-aba="publicas">Públicos</button></nav>
+  <div class="filtros">
+    <select id="filtro" aria-label="Onde buscar"><option value="tudo">Qualquer coisa</option><option value="nome">Nome</option><option value="etiqueta">Etiqueta</option></select>
+    <input type="search" id="busca-salas" placeholder="Filtrar salas por..." aria-label="Buscar salas">
+  </div>
+  <div id="secoes"></div>
+  <button id="criar">Criar sala</button>
+</section>
+
+<section id="ficha" class="janela painel" hidden aria-label="Dados da sala">
+  <header><h2></h2><button class="fechar" aria-label="Fechar">×</button></header>
+  <form id="dados-sala">
+    <label>Nome <input name="nome" maxlength="60" required></label>
+    <label>Descrição <textarea name="desc" maxlength="255" rows="2"></textarea></label>
+    <label>Categoria <select name="categoria"></select></label>
+    <label>Acesso <select name="acesso"><option value="aberta">Aberta</option><option value="campainha">Campainha</option><option value="senha">Com senha</option><option value="invisivel">Invisível</option></select></label>
+    <label id="campo-senha" hidden>Senha <input name="senha" maxlength="40" autocomplete="off"></label>
+    <label>Lotação máxima <input name="maxPessoas" type="number" min="10" max="100" step="5" value="50"></label>
+    <label>Etiquetas <input name="etiquetas" maxlength="60" placeholder="até duas, separadas por vírgula"></label>
+    <div id="modelos" class="grade" aria-label="Modelo de planta"></div>
+    <p id="separada" hidden>Este modelo tem áreas separadas, sem caminho pelo chão. Coloque teleportes para chegar nelas.</p>
+    <button></button>
+  </form>
+  <div id="decorar">
+    <h3>Decorar</h3>
+    <label>Piso <input type="color" name="piso" list="pisos"></label>
+    <label>Parede <input type="color" name="parede" list="papeis"></label>
+    <label><input type="checkbox" name="xadrez"> Piso xadrez</label>
+    <label><input type="checkbox" name="trama"> Papel de parede listrado</label>
+    <label><input type="checkbox" name="paredesOcultas"> Esconder paredes</label>
+    <label><input type="checkbox" name="atravessar"> Atravessar avatares</label>
+    <h3>Chat da sala</h3>
+    <label>Alcance (casas) <input type="number" form="dados-sala" name="chatAlcance" min="4" max="40" value="14"></label>
+    <label>Velocidade dos balões <select form="dados-sala" name="chatVelocidade"><option value="3">Rápido (3s)</option><option value="6" selected>Normal (6s)</option><option value="12">Lento (12s)</option></select></label>
+    <label>Largura <select form="dados-sala" name="chatLargura"><option value="estreita">Estreita</option><option value="normal" selected>Normal</option><option value="larga">Larga</option></select></label>
+    <label>Proteção flood <select form="dados-sala" name="chatProtecao"><option value="baixa">Baixa</option><option value="media" selected>Média</option><option value="alta">Alta</option></select></label>
+    <button type="button" id="abrir-planta">Editor de planta (:floor)</button>
+    <!-- Cores dos pisos e papéis de parede do catálogo do Habbo -->
+    <datalist id="pisos"><option>#986500</option><option>#9fa2af</option><option>#81a2cd</option><option>#af2c56</option><option>#ce6100</option><option>#ddb386</option><option>#fee97f</option><option>#76a62d</option><option>#a2b7d3</option><option>#e2e2e2</option><option>#989865</option></datalist>
+    <datalist id="papeis"><option>#ffcc00</option><option>#ccaa00</option><option>#fbff00</option><option>#c9cc00</option><option>#cae89e</option><option>#95d137</option><option>#78a729</option><option>#9adad5</option><option>#2db3aa</option><option>#228f88</option><option>#8c8ddd</option><option>#bdbfce</option><option>#ff9191</option><option>#dfb487</option><option>#cc8434</option><option>#797f9d</option><option>#dfc7ff</option><option>#ffc8c8</option><option>#efdbc3</option><option>#ffd2a2</option><option>#ffa542</option><option>#ffea80</option><option>#ffd500</option><option>#fdff80</option><option>#a3c6dd</option><option>#438dba</option><option>#979797</option><option>#c8c8c8</option><option>#ffffff</option></datalist>
+  </div>
+  <button id="excluir">Excluir sala</button>
+</section>
+
+<section id="gestos" class="janela painel" hidden aria-label="Ações do avatar">
+  <header><h2></h2><button class="fechar" aria-label="Fechar ações">×</button></header>
+  <div id="expressoes"></div>
+  <details><summary>Mostrar placa</summary><div id="placas"></div></details>
+  <button data-painel="roupas">Mudar visual</button>
+</section>
+
+<section id="historico" class="janela painel" hidden aria-label="Histórico do chat">
+  <header><h2>Histórico da sala</h2><button class="fechar" aria-label="Fechar histórico">×</button></header>
+  <p id="presenca" role="status"></p>
+  <div id="mensagens" tabindex="0" aria-label="Últimas mensagens da sala"></div>
+  <button data-painel="ajuda">Comandos e atalhos</button>
+</section>
+
+<section id="ajuda" class="janela painel" hidden aria-label="Comandos e atalhos">
+  <header><h2>Comandos e atalhos</h2><button class="fechar" aria-label="Fechar ajuda">×</button></header>
+  <div id="comandos">
+    <h3>Construção</h3>
+    <dl>
+      <dt><kbd>Shift</kbd> + clique</dt><dd>Girar o mobi na sala ou durante o posicionamento.</dd>
+      <dt><kbd>Alt</kbd> + arrastar</dt><dd>Mover um mobi e soltá-lo no destino. Com Alt + clique, escolha outro lugar com um segundo clique.</dd>
+      <dt>Arrastar do inventário</dt><dd>Arraste um item da grade do inventário direto para a sala.</dd>
+      <dt><kbd>Ctrl</kbd> ou <kbd>Cmd</kbd> + clique</dt><dd>Recolher o mobi para o inventário.</dd>
+      <dt><kbd>R</kbd></dt><dd>Girar o mobi selecionado ou em posicionamento.</dd>
+      <dt><kbd>Delete</kbd></dt><dd>Recolher o mobi selecionado.</dd>
+      <dt><kbd>Esc</kbd></dt><dd>Cancelar o posicionamento ou fechar a janela.</dd>
+    </dl>
+    <h3>Chat e avatar</h3>
+    <p>Use <kbd>Enter</kbd> para falar ou <kbd>Shift + Enter</kbd> para gritar no modo Falar. Clique em um nome no histórico para sussurrar.</p>
+    <p><code>:sit</code> sentar · <code>:stand</code> levantar · <code>:idle</code> dormir ou acordar · <code>:jump</code> pular</p>
+    <p><code>:kiss</code> beijo · <code>:laugh</code> ou <code>:D</code> rir · <code>o/</code> acenar · <code>_b</code> curtir</p>
+    <p><code>:dance 1</code> a <code>4</code> para dançar, <code>0</code> para parar. Use <code>:sign 0</code> a <code>17</code> para mostrar uma placa.</p>
+    <p><code>:pickall</code> ou <code>:recolher</code> recolhe todos os móveis da sala para o inventário · <code>:floor</code> abre o editor de planta.</p>
+    <p><code>:claude</code>, <code>:codex</code>, <code>:antigravity</code> ou <code>:muse</code> e um pedido: o agente vem trabalhar na sala, e todos nela veem o pedido e a resposta. <code>:claude sair</code> manda ele embora. Só o dono dos agentes pode pedir.</p>
+    <p><code>:help</code> abre esta ajuda. O histórico guarda até 100 mensagens por sala nesta aba e some ao recarregar.</p>
+  </div>
+</section>
+
+<section id="editor-planta" class="janela" hidden aria-label="Editor de planta">
+  <header><h2>Editor de planta (:floor)</h2><button class="fechar" type="button" aria-label="Fechar">×</button></header>
+  <div class="planta-ferramentas">
+    <button type="button" data-ferr="pintar" aria-pressed="true">Pintar</button>
+    <button type="button" data-ferr="subir">+ Altura</button>
+    <button type="button" data-ferr="descer">- Altura</button>
+    <button type="button" data-ferr="apagar">Buraco</button>
+    <button type="button" data-ferr="porta">Porta</button>
+    <label>Altura <input type="range" name="altura" min="0" max="20" value="0"> <b class="altura-valor">0</b></label>
+  </div>
+  <div class="planta-dim">
+    <label>Larg. <input type="number" name="largura" min="2" max="32" value="8"></label>
+    <label>Alt. <input type="number" name="linhas" min="2" max="32" value="8"></label>
+    <button type="button" data-acao="redimensionar">Redimensionar</button>
+    <label>Parede <input type="number" name="alturaParede" min="0" max="10" step="0.2" value="3.6"></label>
+    <label>Entrada <select name="dirEntrada"><option value="0">↗</option><option value="2">↘</option><option value="4">↙</option><option value="6">↖</option></select></label>
+  </div>
+  <p class="planta-info"></p>
+  <div class="planta-grade"></div>
+  <details><summary>Importar / Exportar texto</summary><textarea rows="5" aria-label="Texto da planta"></textarea><button type="button" data-acao="importar">Importar texto</button></details>
+  <div class="acoes"><button type="button" data-acao="aplicar" class="primario">Aplicar planta</button><button type="button" data-acao="cancelar">Cancelar</button></div>
+</section>
+
+<section id="outro-avatar" class="janela painel" hidden aria-label="Interagir com avatar">
+  <header><h2></h2><button class="fechar" type="button" aria-label="Fechar">×</button></header>
+  <p class="outro-lema"></p>
+  <div class="outro-relacao" aria-label="Relação"></div>
+  <div class="outro-acoes"></div>
+</section>
+
+<div id="campainha" class="janela" hidden role="alert">
+  <p></p>
+  <div class="acoes">
+    <button type="button" data-camp="aceitar" class="primario">Aceitar</button>
+    <button type="button" data-camp="recusar">Recusar</button>
+  </div>
+</div>
+
+<section id="vista-hotel" hidden aria-label="Vista do Hotel Aurora">
+  <canvas id="vista-canvas" width="900" height="420"></canvas>
+  <div class="vista-overlay">
+    <div class="vista-avatar janela"></div>
+    <div class="vista-acoes janela">
+      <h3>Acesso rápido</h3>
+      <div class="acoes">
+        <button type="button" data-vista="fechar" class="primario">Voltar ao quarto</button>
+        <button type="button" data-vista-painel="salas">Navegador</button>
+        <button type="button" data-vista-painel="catalogo">Catálogo</button>
+        <button type="button" data-vista-painel="comunidade">Comunidade</button>
+        <button type="button" data-vista-painel="economia">Economia</button>
+        <button type="button" data-vista-painel="jogos">Jogos</button>
+        <button type="button" data-vista-painel="camera">Câmera</button>
+      </div>
+      <h3>Espaços públicos</h3>
+      <div class="vista-salas"></div>
+    </div>
+  </div>
+</section>
+
+<section id="camera" class="janela painel" hidden aria-label="Câmera de fotos">
+  <header><h2>Câmera Aurora</h2><button class="fechar" type="button" aria-label="Fechar">×</button></header>
+  <canvas id="camera-previa" width="480" height="320"></canvas>
+  <div class="lado">
+    <select name="filtro" aria-label="Filtro">
+      <option value="normal">Normal</option><option value="sepia">Sépia</option>
+      <option value="pb">Preto e branco</option><option value="vintage">Vintage</option>
+      <option value="quente">Quente</option><option value="noturno">Noturno</option>
+    </select>
+    <input name="legenda" maxlength="60" placeholder="Legenda da foto">
+  </div>
+  <div class="acoes">
+    <button type="button" data-cam="atualizar">Atualizar</button>
+    <button type="button" data-cam="tirar" class="primario">Tirar foto</button>
+    <button type="button" data-cam="baixar">Baixar PNG</button>
+  </div>
+  <h3>Álbum</h3>
+  <div class="camera-album"></div>
+</section>
+
+<section id="notificacoes" class="janela painel" hidden aria-label="Notificações">
+  <header><h2>Notificações</h2><button class="fechar" type="button" aria-label="Fechar">×</button></header>
+  <div class="acoes"><button type="button" data-notif="ler">Marcar lidas</button><button type="button" data-notif="limpar">Limpar</button></div>
+  <div class="notif-lista"></div>
+</section>
+
+<section id="comunidade" class="janela painel" hidden aria-label="Comunidade e moderação">
+  <header><h2>Comunidade</h2><button class="fechar" type="button" aria-label="Fechar">×</button></header>
+  <nav class="abas" aria-label="Seções de comunidade">
+    <button type="button" data-aba="perfil">Perfil</button>
+    <button type="button" data-aba="amigos">Amigos</button>
+    <button type="button" data-aba="mensagens">DMs</button>
+    <button type="button" data-aba="grupos">Grupos</button>
+    <button type="button" data-aba="moderacao">Mod.</button>
+  </nav>
+  <div class="com-corpo"></div>
+</section>
+
+<section id="economia" class="janela painel" hidden aria-label="Economia e trocas">
+  <header><h2>Economia</h2><button class="fechar" type="button" aria-label="Fechar">×</button></header>
+  <nav class="abas" aria-label="Seções de economia">
+    <button type="button" data-aba="carteira">Carteira</button>
+    <button type="button" data-aba="mercado">Mercado</button>
+    <button type="button" data-aba="trocas">Trocas</button>
+    <button type="button" data-aba="clubes">Clubes</button>
+  </nav>
+  <div class="eco-corpo"></div>
+</section>
+
+<section id="companheiros" class="janela painel" hidden aria-label="Bots e mascotes">
+  <header><h2>Bots e mascotes</h2><button class="fechar" type="button" aria-label="Fechar">×</button></header>
+  <nav class="abas" aria-label="Seções de bots e mascotes">
+    <button type="button" data-aba="bots">Bots</button>
+    <button type="button" data-aba="pets">Mascotes</button>
+  </nav>
+  <div class="comp-corpo"></div>
+</section>
+
+<section id="jogos" class="janela painel" hidden aria-label="Jogos e progressão">
+  <header><h2>Jogos e progressão</h2><button class="fechar" type="button" aria-label="Fechar">×</button></header>
+  <nav class="abas" aria-label="Seções de jogos">
+    <button type="button" data-aba="partidas">Partidas</button>
+    <button type="button" data-aba="eventos">Eventos</button>
+    <button type="button" data-aba="conquistas">Conq.</button>
+    <button type="button" data-aba="missoes">Missões</button>
+    <button type="button" data-aba="emblemas">Emblemas</button>
+  </nav>
+  <div class="jogos-corpo"></div>
+</section>
+
+<section id="conta" class="janela painel" hidden aria-label="Conta">
+  <header><h2>Conta Aurora</h2><button class="fechar" type="button" aria-label="Fechar">×</button></header>
+  <nav class="abas" aria-label="Ações de conta">
+    <button type="button" data-aba="entrar">Entrar</button>
+    <button type="button" data-aba="criar">Criar conta</button>
+  </nav>
+  <div class="conta-corpo"></div>
+</section>
+
+<section id="menu-eu" class="janela painel" hidden aria-label="Você">
+  <button type="button" data-painel="roupas"><img src="https://cdn.habboassets.com/images.habbo.com/dcr/hof_furni/65562/art_c20_clotheshanger_icon.png" alt="">Visual</button>
+  <button type="button" data-painel="economia"><img src="https://cdn.habboassets.com/images.habbo.com/dcr/hof_furni/45508/js_coins_icon.png" alt="">Carteira</button>
+  <button type="button" data-painel="companheiros"><img src="https://cdn.habboassets.com/images.habbo.com/dcr/hof_furni/69416/catcafe_c23_loafcat_icon.png" alt="">Bots e pets</button>
+  <button type="button" data-painel="conta" data-icone="chave">Conta</button>
+</section>
+
+<footer>
+  <nav aria-label="Hotel">
+  <button id="btn-eu" type="button" data-painel="menu-eu" title="Você" aria-label="Você"></button>
+  <button type="button" data-painel="salas" data-icone="salas" title="Navegador" aria-label="Navegador"></button>
+  <button type="button" data-painel="jogos" title="Jogos" aria-label="Jogos"><img src="https://cdn.habboassets.com/images.habbo.com/dcr/hof_furni/70615/arcade_c23_goldenconsole_icon.png" alt=""></button>
+  <button type="button" data-painel="catalogo" data-icone="catalogo" title="Catálogo" aria-label="Catálogo"></button>
+  <button type="button" data-painel="inventario" data-icone="inventario" title="Inventário" aria-label="Inventário"><b id="novos"></b></button>
+  <button type="button" data-painel="camera" title="Câmera" aria-label="Câmera"><img src="https://cdn.habboassets.com/images.habbo.com/dcr/hof_furni/56737/runway_camera_icon.png" alt=""></button>
+  </nav>
+  <form id="fala">
+    <select id="modo" aria-label="Modo de conversa">
+      <option value="falar">Falar</option><option value="gritar">Gritar</option><option value="sussurrar">Sussurrar</option>
+    </select>
+    <select id="destino" aria-label="Destinatário do sussurro" hidden></select>
+    <input maxlength="120" placeholder="Diga algo na sala" aria-label="Mensagem" autocomplete="off">
+    <button type="submit">Enviar</button>
+    <button type="button" data-painel="historico" data-icone="balao" title="Histórico e comandos" aria-label="Histórico e comandos"></button>
+  </form>
+  <nav aria-label="Pessoas">
+  <button id="btn-amigos" type="button" data-painel="comunidade" title="Amigos e mensagens" aria-label="Amigos e mensagens"></button>
+  <button type="button" data-painel="notificacoes" data-icone="sino" title="Notificações" aria-label="Notificações"><b id="notif-qtd"></b></button>
+  <button id="centralizar" type="button" title="Centralizar a câmera" aria-label="Centralizar a câmera">◎</button>
+  </nav>
+</footer>
+<script src="ponte-mobile.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
