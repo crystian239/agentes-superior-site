@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Agentes Superior — site</title><meta name="description" content="Agentes Superior no navegador: mesma Sala da Equipe, contas, tarefas, mural e joguinho Hotel Aurora.">
+<title>Agentes Superior</title>
 <style>
 :root{--bg:#070b06;--card:#10160e;--card2:#141d11;--border:#26341d;--lime:#a6f750;--lime2:#9be815;
 --text:#f2f7ec;--muted:#9db08f;--danger:#ff6b6b;--radius:22px}
@@ -244,7 +244,6 @@ border:1px solid var(--border);border-radius:16px;padding:10px 13px}
 .equipe-lista .linha i{width:12px;height:12px;border-radius:50%;flex:0 0 12px}
 .equipe-lista .linha b{font-size:14px}
 .equipe-lista .linha span{color:var(--muted);font-size:12.5px;margin-left:auto;text-align:right}
-@media(min-width:900px){.wrap{max-width:900px}nav.bottom{left:50%;right:auto;transform:translateX(-50%);width:860px}.composer{left:50%;right:auto;transform:translateX(-50%);width:860px}}
 
 /* v3.97 Kanban: 4 colunas no computador, rolagem lateral no celular */
 .kanban{display:grid;grid-template-columns:repeat(4,minmax(210px,1fr));gap:10px;overflow-x:auto;padding-bottom:8px}
@@ -263,7 +262,6 @@ border:1px solid var(--border);border-radius:16px;padding:10px 13px}
 <div class="wrap" id="app"></div>
 <div id="modal"></div>
 <nav class="bottom" id="nav"></nav>
-<script src="ponte-web.js?v=397"></script>
 <script>
 /* Atualizacao automatica: se a origem dos dados mudar ao trocar para a
    copia atualizada, restaura contas/dados da copia guardada no aparelho
@@ -321,11 +319,11 @@ border:1px solid var(--border);border-radius:16px;padding:10px 13px}
   }catch(e){}
 })();
 </script>
-<script src="config.js?v=397"></script>
-<script src="core.js?v=397"></script>
-<script src="convidados-sql.js?v=397"></script>
-<script src="escritorio.js?v=397"></script>
-<script src="app.js?v=397"></script>
+<script src="config-v361.js"></script>
+<script src="core-v398.js"></script>
+<script src="convidados-sql-v361.js"></script>
+<script src="mundo-v361.js"></script>
+<script src="app-v398.js"></script>
 <script>
 /* Se algum arquivo falhar ao carregar, avisa em vez de tela vazia.
    Nao apaga nada: contas e dados continuam salvos no aparelho. */
