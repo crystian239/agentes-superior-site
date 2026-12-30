@@ -412,10 +412,10 @@
   // aparelhos (APK e site na mesma sala). Jogo intacto: a ponte
   // responde as rotas que o jogo ja chama (/chat, /presenca,
   // /salas, /troca, /amizade, /mensagens, /interacao).
-  // Limites honestos: sem tabela nova no banco, salas de outros e
-  // economia/mercado entre jogadores nao persistem no servidor
-  // (progresso segue no aparelho); agentes @nome/Kanban do app
-  // Windows seguem fora. SQL pronto em api/hotel-servidor.sql.
+  // v3.96: persistencia dupla (ver secao abaixo): tabelas hotel_*
+  // se o SQL de api/hotel-servidor.sql for aplicado no painel;
+  // senao Storage publico (equipe/hotel/). Agentes @nome do app
+  // Windows viram pedido enfileirado para a Sala da Equipe.
   var SB_URL = 'https://xrnasaatjalabztqsgpx.supabase.co';
   var SB_KEY = 'sb_publishable_evCBh1_V5maHrXXGxfGbBQ_UbYByfe2';
   var meuId = localStorage.getItem('hotel-superior-id');
@@ -539,6 +539,29 @@
       try { localStorage.setItem('hotel-superior-salas-rede',
         JSON.stringify(salasRedeCache)); } catch (e) {}
     }
+    else if (evento === 'sala-excluida' && d.salaId) {
+      delete salasRedeCache[d.salaId];
+      try { localStorage.setItem('hotel-superior-salas-rede',
+        JSON.stringify(salasRedeCache)); } catch (e) {}
+    }
+    // v3.96: moderacao, presente, mercado e campainha ao vivo.
+    else if (evento === 'moderacao') {
+      if (d.sala && salaAtual && d.sala !== salaAtual &&
+          d.acao !== 'banir') return;
+      if (d.acao === 'silenciar')
+        silenciadoAte = Date.now() + (d.minutos || 5) * 60000;
+      entregar({ moderacao: d });
+    }
+    else if (evento === 'presente')
+      entregar({ presente: { de: d.de, classe: d.classe } });
+    else if (evento === 'mercado') agendarRecarregarMercado();
+    else if (evento === 'mercado-venda') receberVendaMercado(d);
+    else if (evento === 'campainha') {
+      campainhas[d.id] = { status: 'tocando', nome: d.nome };
+      entregar({ campainha: { id: d.id, nome: d.nome } });
+    }
+    else if (evento === 'campainha-resposta' && campainhas[d.id])
+      campainhas[d.id].status = d.aceitar ? 'aceito' : 'recusado';
   }, null);
 
   function aoEventoSala(evento, d) {
@@ -592,6 +615,7 @@
       marcarPresenca(topicoGeral,
         { nome: meuNome(), sala: salaAtual });
       listaPessoas();
+      entregarHistorico(); // v3.96: amizades/DMs guardados
     }, 350);
   };
 
@@ -609,17 +633,499 @@
     } else if (d.acao === 'remover') { eu.itens.splice(d.indice, 1); zerar(); }
     else if (d.acao === 'creditos') {
       eu.creditos = Math.max(0, Math.floor(+d.valor || 0)); zerar();
-    } else if (d.acao === 'aceitar') { eu.aceito = !eu.aceito; eu.confirmado = false; }
-    else if (d.acao === 'confirmar') {
-      if (!t.a.aceito || !t.b.aceito) return null;
+    } else if (d.acao === 'aceitar') {
+      eu.aceito = !eu.aceito;
+      if (!eu.aceito) t.a.confirmado = t.b.confirmado = false;
+    } else if (d.acao === 'confirmar') {
+      // Guarda a confirmacao mesmo se o aceite do outro ainda nao
+      // chegou (corrida de rede): conclui quando os dois aceitarem
+      // e confirmarem, em qualquer ordem.
       eu.confirmado = true;
-      if (t.a.confirmado && t.b.confirmado) t.concluida = true;
+      if (t.a.aceito && t.b.aceito &&
+          t.a.confirmado && t.b.confirmado) t.concluida = true;
     }
     difundir(topicoSala, 'troca', t);
     entregar({ troca: t });
     if (t.concluida || t.cancelada) delete trocas[t.id];
     return t;
   }
+
+  // ===== v3.96: PERSISTENCIA (tabelas hotel_* ou Storage) =====
+  // Dupla e automatica: sonda as tabelas hotel_* no Supabase do
+  // dono; se existirem (SQL de api/hotel-servidor.sql aplicado no
+  // painel), usa REST/RPC. Se der 404, usa o Storage publico que ja
+  // funciona (bucket equipe, pasta hotel/, um JSON por registro).
+  // DM em texto puro NUNCA vai para o Storage publico: sem tabela,
+  // DM segue ao vivo + historico local do aparelho. O estado da
+  // conta sobe sem mensagensPrivadas/denuncias e sem senha de sala
+  // (so o hash). Sem fingir servidor Node: preco/saldo sao
+  // conferidos aqui na ponte e registrados; a validacao forte so
+  // existe com as funcoes do SQL (compra atomica, dono da sala).
+  var silenciadoAte = 0;
+  var campainhas = {}; // id -> {status} (campainha que eu toquei)
+  var persistModo = null; // 'tabelas' | 'storage'
+  var persistSonda = null, persistFalhouEm = 0;
+  var mercadoCache = [];
+  var mercadoRecarregarTimer = null;
+
+  function sbPedido(caminho, opcoes) {
+    opcoes = opcoes || {};
+    var ctrl = null, timer = null;
+    try {
+      if (window.AbortController) {
+        ctrl = new AbortController();
+        timer = setTimeout(function () { ctrl.abort(); }, 6000);
+      }
+    } catch (e) {}
+    var init = { method: opcoes.method || 'GET',
+      headers: Object.assign({ apikey: SB_KEY,
+        Authorization: 'Bearer ' + SB_KEY }, opcoes.headers || {}) };
+    if (opcoes.body !== undefined) init.body = opcoes.body;
+    if (ctrl) init.signal = ctrl.signal;
+    return fetchOriginal(SB_URL + caminho, init)
+      .then(function (r) { if (timer) clearTimeout(timer); return r; })
+      .catch(function () { if (timer) clearTimeout(timer); return null; });
+  }
+  function sondarPersistencia() {
+    if (persistModo) return Promise.resolve(persistModo);
+    if (persistSonda) return persistSonda;
+    if (Date.now() - persistFalhouEm < 30000)
+      return Promise.resolve('local');
+    persistSonda = sbPedido('/rest/v1/hotel_salas?select=id&limit=1')
+      .then(function (r) {
+        persistSonda = null;
+        if (!r) { persistFalhouEm = Date.now(); return 'local'; }
+        persistModo = r.status === 200 ? 'tabelas' : 'storage';
+        return persistModo;
+      });
+    return persistSonda;
+  }
+  function rpc(nome, args) {
+    return sbPedido('/rest/v1/rpc/' + nome, { method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(args || {}) }).then(function (r) {
+      if (!r || !r.ok) return null;
+      return r.json().catch(function () { return null; });
+    });
+  }
+  function storageLer(caminho) {
+    return sbPedido('/storage/v1/object/public/equipe/hotel/' +
+      caminho + '?t=' + Date.now()).then(function (r) {
+      if (!r || !r.ok) return null;
+      return r.json().catch(function () { return null; });
+    });
+  }
+  function storageGravar(caminho, obj) {
+    return sbPedido('/storage/v1/object/equipe/hotel/' + caminho, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json',
+        'x-upsert': 'true' },
+      body: JSON.stringify(obj) }).then(function (r) {
+      return !!(r && r.ok);
+    });
+  }
+  function storageApagar(caminho) {
+    return sbPedido('/storage/v1/object/equipe/hotel/' + caminho,
+      { method: 'DELETE' }).then(function (r) { return !!(r && r.ok); });
+  }
+  function storageLerPasta(prefixo) {
+    return sbPedido('/storage/v1/object/list/equipe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prefix: 'hotel/' + prefixo,
+        limit: 200 }) }).then(function (r) {
+      if (!r || !r.ok) return [];
+      return r.json().catch(function () { return []; });
+    }).then(function (lista) {
+      var nomes = (lista || []).filter(function (i) {
+        return i && i.name && /\.json$/.test(i.name);
+      }).map(function (i) { return prefixo + i.name; });
+      return Promise.all(nomes.map(storageLer)).then(function (objs) {
+        return objs.filter(Boolean);
+      });
+    });
+  }
+  function hashTexto(txt) {
+    var h1 = 0x811c9dc5, h2 = 0x01000193;
+    for (var i = 0; i < txt.length; i++) {
+      h1 = Math.imul(h1 ^ txt.charCodeAt(i), 0x01000193) >>> 0;
+      h2 = Math.imul(h2 + txt.charCodeAt(i), 31) >>> 0;
+    }
+    return h1.toString(16) + '-' + h2.toString(16);
+  }
+  function nomeChave(nome) {
+    return encodeURIComponent(String(nome || '').trim().toLowerCase());
+  }
+  function salaParaNuvem(sala) {
+    var copia = JSON.parse(JSON.stringify(sala));
+    if (copia.senha) {
+      copia.senhaHash = hashTexto(copia.id + ':' + copia.senha);
+      delete copia.senha;
+    }
+    copia.donoAparelho = meuId;
+    copia.donoNome = copia.donoNome || meuNome();
+    copia._atualizadoEm = Date.now();
+    return copia;
+  }
+  function estadoParaNuvem(estado, comPrivado) {
+    var copia = JSON.parse(JSON.stringify(estado || {}));
+    if (!comPrivado) {
+      delete copia.mensagensPrivadas;
+      delete copia.denuncias;
+    }
+    if (Array.isArray(copia.salas)) copia.salas = copia.salas.map(
+      function (s) {
+        var c = Object.assign({}, s);
+        if (c.senha) {
+          c.senhaHash = hashTexto(c.id + ':' + c.senha);
+          delete c.senha;
+        }
+        return c;
+      });
+    return copia;
+  }
+
+  // ---- conta: sincroniza ao salvar, restaura se a nuvem e mais nova
+  var contaSincTimer = null;
+  function sincronizarConta(estado) {
+    clearTimeout(contaSincTimer);
+    contaSincTimer = setTimeout(function () {
+      sondarPersistencia().then(function (modo) {
+        if (modo === 'tabelas') {
+          rpc('hotel_salvar_conta', { p_id: meuId,
+            p_nome: estado.nome || meuNome(),
+            p_estado: estadoParaNuvem(estado, true) });
+        } else if (modo === 'storage') {
+          storageGravar('contas/' + meuId + '.json', { id: meuId,
+            nome: estado.nome || meuNome(),
+            estado: estadoParaNuvem(estado, false),
+            atualizadoEm: estado._atualizadoEm || Date.now() });
+        }
+        salvarEconomiaRegistro(estado, modo);
+      });
+    }, 800);
+  }
+  function restaurarConta() {
+    return sondarPersistencia().then(function (modo) {
+      var ler = modo === 'tabelas'
+        ? rpc('hotel_ler_conta', { p_id: meuId }).then(function (l) {
+            return l && l[0] ? { estado: l[0].estado } : null;
+          })
+        : modo === 'storage' ? storageLer('contas/' + meuId + '.json')
+        : Promise.resolve(null);
+      return ler.then(function (remoto) {
+        if (!remoto || !remoto.estado) return false;
+        var local = estadoSalvo() || {};
+        var tsRemoto = remoto.estado._atualizadoEm ||
+          remoto.atualizadoEm || 0;
+        if (tsRemoto <= (local._atualizadoEm || 0)) return false;
+        var junto = Object.assign({}, remoto.estado);
+        // Historico privado local nao some ao restaurar do Storage.
+        if (!junto.mensagensPrivadas && local.mensagensPrivadas)
+          junto.mensagensPrivadas = local.mensagensPrivadas;
+        if (!junto.denuncias && local.denuncias)
+          junto.denuncias = local.denuncias;
+        try { localStorage.setItem(CHAVE, JSON.stringify(junto)); }
+        catch (e) { return false; }
+        return true;
+      });
+    }).catch(function () { return false; });
+  }
+  function salvarEconomiaRegistro(estado, modo) {
+    var carteira = carteiraDe(estado);
+    if (modo === 'tabelas') {
+      rpc('hotel_salvar_economia', { p_id: meuId,
+        p_nome: estado.nome || meuNome(), p_carteira: carteira,
+        p_vendas: carteira.vendas });
+    } else if (modo === 'storage') {
+      storageGravar('economia/' + meuId + '.json', { id: meuId,
+        nome: estado.nome || meuNome(), carteira: carteira,
+        vendas: carteira.vendas, atualizadoEm: Date.now() });
+    }
+  }
+  function carteiraDe(estado) {
+    estado = estado || estadoSalvo() || {};
+    var m = estado.moedas || {};
+    return { creditos: m.creditos || 0, duckets: m.duckets || 0,
+      diamantes: m.diamantes || 0, hcAte: estado.hcAte || 0,
+      bcAte: estado.bcAte || 0, bcUsados: estado.bcUsados || 0,
+      bcLimite: estado.bcLimite || 250,
+      vendas: estado.vendasMercado || 0 };
+  }
+  // Creditos de venda no mercado chegam com o jogo aberto: ficam
+  // pendentes e entram no proximo salvar, sem brigar com o estado
+  // em memoria do jogo.
+  function creditarPendente(valor) {
+    try {
+      var atual = +localStorage.getItem(
+        'hotel-superior-creditos-pendentes') || 0;
+      localStorage.setItem('hotel-superior-creditos-pendentes',
+        String(atual + valor));
+    } catch (e) {}
+  }
+  function aplicarCreditosPendentes(estado) {
+    try {
+      var valor = +localStorage.getItem(
+        'hotel-superior-creditos-pendentes') || 0;
+      if (!valor) return estado;
+      localStorage.removeItem('hotel-superior-creditos-pendentes');
+      estado.moedas = estado.moedas || {};
+      estado.moedas.creditos = (estado.moedas.creditos || 0) + valor;
+      estado.vendasMercado = (estado.vendasMercado || 0) + 1;
+    } catch (e) {}
+    return estado;
+  }
+
+  // ---- salas persistidas: listar apos sair/voltar, de qualquer um
+  function persistirSala(sala) {
+    var copia = salaParaNuvem(sala);
+    salasRedeCache[copia.id] = copia;
+    return sondarPersistencia().then(function (modo) {
+      if (modo === 'tabelas')
+        return rpc('hotel_salvar_sala', { p_id: copia.id,
+          p_dono_id: meuId, p_nome: copia.nome || 'Sala',
+          p_dados: copia });
+      if (modo === 'storage')
+        return storageGravar('salas/' +
+          encodeURIComponent(copia.id) + '.json', copia);
+      return false;
+    }).then(function () { return copia; });
+  }
+  function excluirSalaPersistida(salaId) {
+    return sondarPersistencia().then(function (modo) {
+      if (modo === 'tabelas')
+        return rpc('hotel_excluir_sala',
+          { p_id: salaId, p_dono_id: meuId });
+      if (modo === 'storage')
+        return storageApagar('salas/' +
+          encodeURIComponent(salaId) + '.json');
+      return false;
+    });
+  }
+  function carregarSalasPersistidas() {
+    return sondarPersistencia().then(function (modo) {
+      if (modo === 'tabelas')
+        return sbPedido('/rest/v1/hotel_salas?select=dados' +
+          '&order=atualizado_em.desc&limit=200').then(function (r) {
+          if (!r || !r.ok) return [];
+          return r.json().then(function (l) {
+            return (l || []).map(function (x) { return x.dados; });
+          }).catch(function () { return []; });
+        });
+      if (modo === 'storage') return storageLerPasta('salas/');
+      return [];
+    }).then(function (salas) {
+      (salas || []).forEach(function (s) {
+        if (!s || !s.id) return;
+        var atual = salasRedeCache[s.id];
+        if (!atual || (s._atualizadoEm || 0) >=
+            (atual._atualizadoEm || 0)) salasRedeCache[s.id] = s;
+      });
+      try { localStorage.setItem('hotel-superior-salas-rede',
+        JSON.stringify(salasRedeCache)); } catch (e) {}
+      return Object.values(salasRedeCache);
+    }).catch(function () { return Object.values(salasRedeCache); });
+  }
+
+  // ---- amizade e DM: registro + historico ao entrar
+  function persistirAmizade(acao, paraNome) {
+    return sondarPersistencia().then(function (modo) {
+      if (modo === 'tabelas')
+        return rpc('hotel_registrar_amizade', { p_de_id: meuId,
+          p_de_nome: meuNome(), p_para_nome: paraNome, p_acao: acao });
+      if (modo === 'storage')
+        return storageGravar('amizades/' + nomeChave(paraNome) + '/' +
+          meuId + '.json', { deId: meuId, deNome: meuNome(),
+          paraNome: paraNome, acao: acao,
+          atualizadoEm: Date.now() });
+      return false;
+    });
+  }
+  function carregarAmizades() {
+    return sondarPersistencia().then(function (modo) {
+      if (modo === 'tabelas')
+        return rpc('hotel_ler_amizades', { p_nome: meuNome() })
+          .then(function (l) {
+            return (l || []).map(function (a) {
+              return { deId: a.de_id, deNome: a.de_nome,
+                paraNome: a.para_nome, acao: a.acao,
+                atualizadoEm: Date.parse(a.atualizado_em) || 0 };
+            });
+          });
+      if (modo === 'storage')
+        return storageLerPasta('amizades/' + nomeChave(meuNome()) + '/');
+      return [];
+    }).catch(function () { return []; });
+  }
+  function persistirDm(paraNome, texto) {
+    // So com tabela: DM nao vai em texto puro para Storage publico.
+    return sondarPersistencia().then(function (modo) {
+      if (modo !== 'tabelas') return false;
+      var paraId = null;
+      var geral = canais[topicoGeral];
+      if (geral) Object.keys(geral.presenca).forEach(function (id) {
+        if ((geral.presenca[id].nome || '').toLowerCase() ===
+            paraNome.toLowerCase()) paraId = id;
+      });
+      return rpc('hotel_enviar_mensagem', { p_de_id: meuId,
+        p_de_nome: meuNome(), p_para_nome: paraNome,
+        p_para_id: paraId, p_texto: texto });
+    });
+  }
+  var historicoEntregue = false;
+  function entregarHistorico() {
+    if (historicoEntregue || !fonteChat) return;
+    historicoEntregue = true;
+    var vistos = {};
+    try { vistos = JSON.parse(localStorage.getItem(
+      'hotel-superior-historico-visto') || '{}'); } catch (e) {}
+    var marcar = function (chave) {
+      vistos[chave] = Date.now();
+      var chaves = Object.keys(vistos);
+      if (chaves.length > 300) delete vistos[chaves[0]];
+      try { localStorage.setItem('hotel-superior-historico-visto',
+        JSON.stringify(vistos)); } catch (e) {}
+    };
+    carregarAmizades().then(function (lista) {
+      (lista || []).forEach(function (a) {
+        if (!a || a.deId === meuId) return;
+        if ((a.paraNome || '').toLowerCase() !==
+            meuNome().toLowerCase()) return;
+        var chave = 'amz:' + a.deId + ':' + a.acao + ':' +
+          (a.atualizadoEm || 0);
+        if (vistos[chave]) return;
+        marcar(chave);
+        entregar({ amizade: { acao: a.acao, de: a.deNome } });
+      });
+    });
+    sondarPersistencia().then(function (modo) {
+      if (modo !== 'tabelas') return;
+      return rpc('hotel_ler_mensagens', { p_id: meuId,
+        p_nome: meuNome(), p_limite: 100 }).then(function (lista) {
+        (lista || []).slice().reverse().forEach(function (m) {
+          if ((m.para_nome || '').toLowerCase() !==
+              meuNome().toLowerCase()) return;
+          var hora = Date.parse(m.criado_em) || Date.now();
+          var chave = 'dm:' + m.de_nome + ':' + hora + ':' +
+            hashTexto(m.texto || '');
+          if (vistos[chave]) return;
+          marcar(chave);
+          entregar({ dm: { de: m.de_nome, texto: m.texto,
+            hora: hora } });
+        });
+      });
+    });
+  }
+
+  // ---- mercado persistido
+  function ofertaPublica(o) {
+    return { id: o.id, classe: o.classe, nome: o.nome,
+      preco: o.preco, vendedor: o.vendedor,
+      vendedorId: o.vendedorId };
+  }
+  function carregarMercado() {
+    return sondarPersistencia().then(function (modo) {
+      if (modo === 'tabelas')
+        return sbPedido('/rest/v1/hotel_mercado?select=*' +
+          '&status=eq.ativo&order=criado_em.desc&limit=200')
+          .then(function (r) {
+            if (!r || !r.ok) return [];
+            return r.json().then(function (l) {
+              return (l || []).map(function (o) {
+                return { id: o.id, classe: o.classe, nome: o.nome,
+                  preco: o.preco, vendedor: o.vendedor,
+                  vendedorId: (o.dados || {}).vendedorDonoId ||
+                    o.vendedor_id,
+                  vendedorAparelho: o.vendedor_id,
+                  status: o.status };
+              });
+            }).catch(function () { return []; });
+          });
+      if (modo === 'storage')
+        return storageLerPasta('mercado/').then(function (l) {
+          return (l || []).filter(function (o) {
+            return o && o.status === 'ativo';
+          });
+        });
+      return [];
+    }).then(function (lista) {
+      mercadoCache = lista || [];
+      return mercadoCache.map(ofertaPublica);
+    }).catch(function () { return mercadoCache.map(ofertaPublica); });
+  }
+  function agendarRecarregarMercado() {
+    clearTimeout(mercadoRecarregarTimer);
+    mercadoRecarregarTimer = setTimeout(carregarMercado, 600);
+  }
+  function receberVendaMercado(d) {
+    // Vendi: credito (preco menos taxa de 1%) entra no proximo salvar.
+    var taxa = Math.max(1, Math.ceil((d.preco || 0) * 0.01));
+    creditarPendente(Math.max(0, (d.preco || 0) - taxa));
+    agendarRecarregarMercado();
+  }
+
+  // ---- moderacao, agente e eventos: registro persistido
+  function persistirModeracao(corpo) {
+    return sondarPersistencia().then(function (modo) {
+      var dados = { categoria: corpo.categoria || '',
+        motivo: corpo.motivo || '' };
+      if (modo === 'tabelas')
+        return rpc('hotel_registrar_moderacao', {
+          p_sala_id: corpo.sala || '', p_de_id: meuId,
+          p_de_nome: meuNome(), p_alvo_nome: corpo.alvo || '',
+          p_acao: corpo.acao, p_minutos: corpo.minutos || 0,
+          p_dados: dados });
+      if (modo === 'storage')
+        // Storage e publico: so metadados, sem motivo/evidencias.
+        return storageGravar('moderacao/' + Date.now() + '-' +
+          meuId + '.json', { acao: corpo.acao, alvo: corpo.alvo || '',
+          sala: corpo.sala || '', deNome: meuNome(),
+          minutos: corpo.minutos || 0, criadoEm: Date.now() });
+      return false;
+    });
+  }
+  function persistirPedidoAgente(pedido) {
+    return sondarPersistencia().then(function (modo) {
+      if (modo === 'tabelas')
+        return rpc('hotel_enfileirar_agente', { p_id: pedido.id,
+          p_de_id: meuId, p_de_nome: meuNome(), p_tipo: pedido.tipo,
+          p_texto: pedido.texto,
+          p_lugar: pedido.lugar || null,
+          p_sala_id: pedido.sala || '' });
+      if (modo === 'storage')
+        return storageGravar('agentes-fila/' + pedido.id + '.json',
+          pedido);
+      return false;
+    });
+  }
+  function carregarEventos() {
+    return sondarPersistencia().then(function (modo) {
+      if (modo === 'tabelas')
+        return sbPedido('/rest/v1/hotel_eventos?select=*' +
+          '&order=criado_em.desc&limit=100').then(function (r) {
+          if (!r || !r.ok) return [];
+          return r.json().then(function (l) {
+            return (l || []).map(function (e) {
+              return { id: e.id, salaId: e.sala_id,
+                salaNome: e.sala_nome, titulo: e.titulo,
+                desc: e.descricao, categoria: e.categoria,
+                dono: e.dono, minutos: e.minutos,
+                criadoEm: Date.parse(e.criado_em) || 0 };
+            });
+          }).catch(function () { return []; });
+        });
+      if (modo === 'storage') return storageLerPasta('eventos/');
+      return [];
+    }).then(function (lista) {
+      var limite = Date.now() - 2 * 3600000;
+      return (lista || []).filter(function (e) {
+        return e && (e.criadoEm || 0) > limite;
+      });
+    }).catch(function () { return []; });
+  }
+  // Aquece caches ao abrir (salas/mercado listam apos sair/voltar).
+  carregarSalasPersistidas();
+  carregarMercado();
 
   var fetchPonte = window.fetch;
   window.fetch = function (entrada, opcoes) {
@@ -630,7 +1136,29 @@
     var metodo = ((opcoes && opcoes.method) || 'GET').toUpperCase();
     var corpo = {};
     try { corpo = JSON.parse((opcoes && opcoes.body) || '{}'); } catch (e) {}
+    if (rota === '/conta' && metodo === 'GET') {
+      // v3.96: restaura da nuvem se ela for mais nova que o aparelho.
+      return restaurarConta().then(function () {
+        return fetchPonte(entrada, opcoes);
+      });
+    }
+    if (rota === '/conta' && metodo === 'POST' &&
+        corpo.acao === 'salvar' && corpo.estado) {
+      return fetchPonte(entrada, opcoes).then(function (r) {
+        var estado = estadoSalvo();
+        if (estado) {
+          aplicarCreditosPendentes(estado);
+          estado._atualizadoEm = Date.now();
+          try { localStorage.setItem(CHAVE,
+            JSON.stringify(estado)); } catch (e) {}
+          sincronizarConta(estado);
+        }
+        return r;
+      });
+    }
     if (rota === '/chat' && metodo === 'POST') {
+      if (Date.now() < silenciadoAte)
+        return respostaJson({ erro: 'silenciado' }, 403);
       var fala = { deId: meuId, nome: meuNome(), modo: corpo.modo,
         texto: String(corpo.texto || '').slice(0, 500),
         para: corpo.para, x: corpo.x, y: corpo.y };
@@ -698,20 +1226,25 @@
     if (rota === '/amizade' && metodo === 'POST') {
       difundir(topicoGeral, 'amizade',
         { acao: corpo.acao, de: meuNome(), paraNome: corpo.para });
+      persistirAmizade(corpo.acao, corpo.para);
       return respostaJson({ ok: true });
     }
     if (rota === '/mensagens' && metodo === 'POST') {
+      var textoDm = String(corpo.texto || '').slice(0, 500);
       difundir(topicoGeral, 'dm',
         { de: meuNome(), paraNome: corpo.para,
-          texto: String(corpo.texto || '').slice(0, 500),
-          hora: Date.now() });
+          texto: textoDm, hora: Date.now() });
+      persistirDm(corpo.para, textoDm); // so grava se houver tabela
       return respostaJson({ ok: true });
     }
     if (rota === '/salas' && metodo === 'GET') {
       var q2 = new URLSearchParams(caminho.split('?')[1] || '');
-      if (q2.get('id'))
-        return respostaJson({ sala: salasRedeCache[q2.get('id')] || null });
-      return respostaJson({ salas: Object.values(salasRedeCache) });
+      return carregarSalasPersistidas().then(function (salas) {
+        if (q2.get('id'))
+          return respostaJson({ sala: salasRedeCache[q2.get('id')] ||
+            null });
+        return respostaJson({ salas: salas });
+      });
     }
     if (rota === '/salas' && metodo === 'POST') {
       if (corpo.acao === 'movel' && topicoSala) {
@@ -722,14 +1255,20 @@
         return respostaJson({ ok: true });
       }
       if (corpo.acao === 'salvar' && corpo.sala && corpo.sala.id) {
-        salasRedeCache[corpo.sala.id] = corpo.sala;
-        try { localStorage.setItem('hotel-superior-salas-rede',
-          JSON.stringify(salasRedeCache)); } catch (e) {}
-        difundir(topicoGeral, 'sala-salva', { sala: corpo.sala });
-        return respostaJson({ ok: true, id: corpo.sala.id });
+        return persistirSala(corpo.sala).then(function (copia) {
+          try { localStorage.setItem('hotel-superior-salas-rede',
+            JSON.stringify(salasRedeCache)); } catch (e) {}
+          difundir(topicoGeral, 'sala-salva', { sala: copia });
+          return respostaJson({ ok: true, id: copia.id });
+        });
       }
       if (corpo.acao === 'excluir') {
         delete salasRedeCache[corpo.salaId];
+        try { localStorage.setItem('hotel-superior-salas-rede',
+          JSON.stringify(salasRedeCache)); } catch (e) {}
+        excluirSalaPersistida(corpo.salaId);
+        difundir(topicoGeral, 'sala-excluida',
+          { salaId: corpo.salaId });
         return respostaJson({ ok: true });
       }
       return respostaJson({ ok: true });
@@ -743,11 +1282,327 @@
       });
       return respostaJson({ lotacao: lotacao });
     }
-    if (rota === '/economia' || rota === '/eventos' ||
-        rota === '/moderacao' || rota === '/agente' ||
-        rota === '/construir' || rota === '/wired-var' ||
-        rota === '/salas-acesso') {
-      // Sem tabela/servidor Node: recusa honesta, jogo segue local.
+    if (rota === '/economia' && metodo === 'GET') {
+      // carteira null de proposito: a do jogo em memoria manda; a
+      // ponte nao sobrescreve saldo com copia velha do aparelho.
+      return carregarMercado().then(function (mercado) {
+        return respostaJson({ carteira: null, mercado: mercado });
+      });
+    }
+    if (rota === '/economia' && metodo === 'POST') {
+      var estadoEco = estadoSalvo() || {};
+      if (corpo.acao === 'anunciar') {
+        var preco = Math.max(1, Math.floor(+corpo.preco || 0));
+        var oferta = { id: 'of-' + Date.now().toString(36) + '-' +
+            Math.random().toString(36).slice(2, 8),
+          classe: String(corpo.classe || ''), nome: corpo.nome ||
+            corpo.classe, preco: preco, vendedor: meuNome(),
+          vendedorId: estadoEco.donoId || meuId,
+          vendedorAparelho: meuId, status: 'ativo',
+          criadoEm: Date.now() };
+        return sondarPersistencia().then(function (modo) {
+          if (modo === 'tabelas')
+            return rpc('hotel_anunciar_mercado', { p_id: oferta.id,
+              p_vendedor_id: meuId, p_vendedor: oferta.vendedor,
+              p_classe: oferta.classe, p_nome: oferta.nome,
+              p_preco: preco,
+              p_dados: { vendedorDonoId: oferta.vendedorId } });
+          if (modo === 'storage')
+            return storageGravar('mercado/' + oferta.id + '.json',
+              oferta);
+          return false;
+        }).then(function () {
+          difundir(topicoGeral, 'mercado', {});
+          return carregarMercado().then(function (mercado) {
+            return respostaJson({ ok: true, carteira: null,
+              mercado: mercado, oferta: ofertaPublica(oferta) });
+          });
+        });
+      }
+      if (corpo.acao === 'cancelar_mercado' ||
+          corpo.acao === 'comprar_mercado') {
+        return carregarMercado().then(function () {
+          var alvo = mercadoCache.find(function (o) {
+            return o.id === corpo.id;
+          });
+          if (!alvo) return respostaJson(
+            { erro: 'Oferta não encontrada.' }, 404);
+          var minha = alvo.vendedorAparelho === meuId;
+          if (corpo.acao === 'cancelar_mercado' && !minha)
+            return respostaJson(
+              { erro: 'Só o vendedor cancela o anúncio.' }, 403);
+          if (corpo.acao === 'comprar_mercado' && minha)
+            return respostaJson(
+              { erro: 'Você não pode comprar o próprio anúncio.' },
+              400);
+          var carteira = carteiraDe(estadoEco);
+          if (corpo.acao === 'comprar_mercado' &&
+              carteira.creditos < alvo.preco)
+            return respostaJson(
+              { erro: 'Saldo insuficiente de créditos.' }, 400);
+          return sondarPersistencia().then(function (modo) {
+            if (modo === 'tabelas') {
+              if (corpo.acao === 'cancelar_mercado')
+                return rpc('hotel_cancelar_mercado',
+                  { p_id: alvo.id, p_vendedor_id: meuId })
+                  .then(function (ok) { return ok === true; });
+              return rpc('hotel_comprar_mercado', { p_id: alvo.id,
+                p_comprador_id: meuId, p_comprador: meuNome() })
+                .then(function (l) { return !!(l && l.length); });
+            }
+            if (modo === 'storage') {
+              // Le de novo e so grava se ainda estiver ativo; depois
+              // confere se a gravacao que valeu foi a minha.
+              return storageLer('mercado/' + alvo.id + '.json')
+                .then(function (atual) {
+                  if (!atual || atual.status !== 'ativo')
+                    return false;
+                  atual.status = corpo.acao === 'cancelar_mercado'
+                    ? 'cancelado' : 'vendido';
+                  atual.compradorAparelho = meuId;
+                  atual.comprador = meuNome();
+                  atual.atualizadoEm = Date.now();
+                  return storageGravar('mercado/' + alvo.id +
+                    '.json', atual).then(function () {
+                    return storageLer('mercado/' + alvo.id + '.json');
+                  }).then(function (conf) {
+                    return !!(conf && conf.status === atual.status &&
+                      (corpo.acao === 'cancelar_mercado' ||
+                       conf.compradorAparelho === meuId));
+                  });
+                });
+            }
+            return false;
+          }).then(function (feito) {
+            if (!feito) return respostaJson(
+              { erro: 'Oferta já vendida ou cancelada.' }, 409);
+            difundir(topicoGeral, 'mercado', {});
+            var carteiraNova = null;
+            if (corpo.acao === 'comprar_mercado') {
+              difundir(topicoGeral, 'mercado-venda',
+                { paraNome: alvo.vendedor, preco: alvo.preco,
+                  nome: alvo.nome, comprador: meuNome() });
+              var est = estadoSalvo() || {};
+              est.moedas = est.moedas || {};
+              est.moedas.creditos = Math.max(0,
+                (est.moedas.creditos || 0) - alvo.preco);
+              est._atualizadoEm = Date.now();
+              try { localStorage.setItem(CHAVE,
+                JSON.stringify(est)); } catch (e) {}
+              sincronizarConta(est);
+              carteiraNova = carteiraDe(est);
+            }
+            return carregarMercado().then(function (mercado) {
+              return respostaJson({ ok: true,
+                carteira: carteiraNova, mercado: mercado });
+            });
+          });
+        });
+      }
+      if (corpo.acao === 'assinar_clube' ||
+          corpo.acao === 'bonus_hc') {
+        var est2 = estadoSalvo() || {};
+        est2.moedas = est2.moedas || {};
+        var agora = Date.now(), trintaDias = 30 * 24 * 3600000;
+        if (corpo.acao === 'bonus_hc') {
+          if (!((est2.hcAte || 0) > agora))
+            return respostaJson(
+              { erro: 'Habbo Club inativo.' }, 400);
+          var hoje = new Date().toDateString();
+          if (est2._bonusHcDia === hoje)
+            return respostaJson(
+              { erro: 'Bônus de hoje já resgatado.' }, 400);
+          est2._bonusHcDia = hoje;
+          est2.moedas.creditos = (est2.moedas.creditos || 0) + 50;
+        } else if (corpo.tipo === 'hc') {
+          if ((est2.moedas.creditos || 0) < 50)
+            return respostaJson({ erro: 'Saldo insuficiente.' }, 400);
+          est2.moedas.creditos -= 50;
+          est2.hcAte = Math.max(agora, est2.hcAte || 0) + trintaDias;
+        } else if (corpo.tipo === 'bc') {
+          if ((est2.moedas.creditos || 0) < 30)
+            return respostaJson({ erro: 'Saldo insuficiente.' }, 400);
+          est2.moedas.creditos -= 30;
+          if ((est2.bcAte || 0) > agora) {
+            est2.bcAte += trintaDias;
+            est2.bcLimite = (est2.bcLimite || 250) + 250;
+          } else {
+            est2.bcAte = agora + trintaDias;
+            est2.bcUsados = 0; est2.bcLimite = 250;
+          }
+        } else return respostaJson({ erro: 'Clube desconhecido.' },
+          400);
+        est2._atualizadoEm = Date.now();
+        try { localStorage.setItem(CHAVE, JSON.stringify(est2)); }
+        catch (e) {}
+        sincronizarConta(est2);
+        return respostaJson({ ok: true, carteira: carteiraDe(est2) });
+      }
+      if (corpo.acao === 'presentear') {
+        var geralP = canais[topicoGeral], online = false;
+        if (geralP) Object.keys(geralP.presenca).forEach(
+          function (id) {
+            if ((geralP.presenca[id].nome || '').toLowerCase() ===
+                String(corpo.para || '').toLowerCase())
+              online = true;
+          });
+        if (!online) return respostaJson(
+          { erro: 'Destinatário offline.' }, 404);
+        difundir(topicoGeral, 'presente', { paraNome: corpo.para,
+          de: meuNome(), classe: corpo.classe });
+        return respostaJson({ ok: true });
+      }
+      // comprar/resgatar_credito/troca_concluir: o motor local do
+      // jogo faz e o estado sincroniza; recusar ativa esse caminho.
+      return Promise.reject(new TypeError(
+        'Economia local do jogo (estado sincronizado)'));
+    }
+    if (rota === '/moderacao' && metodo === 'POST') {
+      persistirModeracao(corpo);
+      if (corpo.acao === 'silenciar' || corpo.acao === 'expulsar' ||
+          corpo.acao === 'banir') {
+        difundir(topicoGeral, 'moderacao', { acao: corpo.acao,
+          paraNome: corpo.alvo, alvo: corpo.alvo,
+          minutos: corpo.minutos || 5, sala: corpo.sala,
+          deNome: meuNome() });
+      }
+      return respostaJson({ ok: true });
+    }
+    if (rota === '/agente' && metodo === 'POST') {
+      var pedido = { id: 'ag-' + Date.now().toString(36) + '-' +
+          Math.random().toString(36).slice(2, 8),
+        deId: meuId, deNome: meuNome(),
+        tipo: String(corpo.tipo || 'agente').slice(0, 40),
+        texto: String(corpo.texto || '').slice(0, 1000),
+        lugar: corpo.lugar || null, sala: salaAtual || '',
+        status: 'pendente', criadoEm: Date.now() };
+      if (!pedido.texto)
+        return respostaJson({ erro: 'Pedido vazio.' }, 400);
+      return persistirPedidoAgente(pedido).then(function () {
+        difundir(topicoGeral, 'agente-pedido', pedido);
+        // O aplicativo pai leva para a Sala da Equipe (ele tem a
+        // credencial; a ponte nunca ve o codigo da equipe).
+        try {
+          if (window.parent && window.parent !== window)
+            window.parent.postMessage({ tipo: 'hotel-agente-pedido',
+              pedido: pedido }, '*');
+        } catch (e) {}
+        return respostaJson({ ok: true, id: pedido.id,
+          status: 'pendente' });
+      });
+    }
+    if (rota === '/eventos' && metodo === 'GET') {
+      return carregarEventos().then(function (eventos) {
+        return respostaJson({ eventos: eventos });
+      });
+    }
+    if (rota === '/eventos' && metodo === 'POST') {
+      var evento = { id: 'ev-' + Date.now().toString(36) + '-' +
+          Math.random().toString(36).slice(2, 8),
+        salaId: corpo.salaId, salaNome: corpo.salaNome,
+        titulo: String(corpo.titulo || '').slice(0, 60),
+        desc: String(corpo.desc || '').slice(0, 160),
+        categoria: corpo.categoria || 'Festas', dono: meuNome(),
+        minutos: corpo.minutos || 60, criadoEm: Date.now() };
+      return sondarPersistencia().then(function (modo) {
+        if (modo === 'tabelas')
+          return rpc('hotel_promover_evento', { p_id: evento.id,
+            p_sala_id: evento.salaId, p_sala_nome: evento.salaNome,
+            p_titulo: evento.titulo, p_descricao: evento.desc,
+            p_categoria: evento.categoria, p_dono: evento.dono,
+            p_de_id: meuId, p_minutos: evento.minutos });
+        if (modo === 'storage')
+          return storageGravar('eventos/' + evento.id + '.json',
+            evento);
+        return false;
+      }).then(function () {
+        return carregarEventos().then(function (eventos) {
+          return respostaJson({ ok: true, eventos: eventos });
+        });
+      });
+    }
+    if (rota === '/salas-acesso' && metodo === 'GET') {
+      var q3 = new URLSearchParams(caminho.split('?')[1] || '');
+      var camp = campainhas[q3.get('campainha')];
+      return respostaJson({ status: camp ? camp.status :
+        'aguardando' });
+    }
+    if (rota === '/salas-acesso' && metodo === 'POST') {
+      if (corpo.acao === 'campainha_responder') {
+        // Quem tocou guarda o proprio nome no pedido; a resposta
+        // volta pelo canal geral para ele.
+        difundir(topicoGeral, 'campainha-resposta', { id: corpo.id,
+          aceitar: !!corpo.aceitar,
+          paraNome: (campainhas[corpo.id] || {}).nome });
+        return respostaJson({ ok: true });
+      }
+      var salaAlvo = salasRedeCache[corpo.sala];
+      var donoDaSala = salaAlvo &&
+        (salaAlvo.donoAparelho === meuId ||
+         salaAlvo.donoNome === meuNome());
+      if (!salaAlvo || donoDaSala ||
+          !salaAlvo.acesso || salaAlvo.acesso === 'aberta')
+        return respostaJson({ ok: true });
+      if (salaAlvo.acesso === 'invisivel')
+        return respostaJson({ erro: 'invisivel' }, 403);
+      if (salaAlvo.acesso === 'senha') {
+        var confere = salaAlvo.senha
+          ? corpo.senha === salaAlvo.senha
+          : salaAlvo.senhaHash ===
+            hashTexto(salaAlvo.id + ':' + (corpo.senha || ''));
+        return confere ? respostaJson({ ok: true })
+          : respostaJson({ erro: 'senha' }, 403);
+      }
+      if (salaAlvo.acesso === 'campainha') {
+        var idCamp = 'camp-' + Date.now().toString(36) + '-' +
+          Math.random().toString(36).slice(2, 8);
+        campainhas[idCamp] = { status: 'aguardando' };
+        difundir(topicoGeral, 'campainha', { id: idCamp,
+          nome: meuNome(), paraNome: salaAlvo.donoNome,
+          sala: salaAlvo.id });
+        return respostaJson({ campainha: idCamp }, 202);
+      }
+      return respostaJson({ ok: true });
+    }
+    if (rota === '/wired-var') {
+      // Variavel WIRED Web API do jogo: guarda/le o valor persistido
+      // (tabela se existir, senao Storage), como o servidor dele.
+      var chaveVar = metodo === 'GET'
+        ? new URLSearchParams(caminho.split('?')[1] || '').get('chave')
+        : corpo.chave;
+      if (!chaveVar) return respostaJson({ erro: 'sem chave' }, 400);
+      var arquivoVar = 'wired-var/' +
+        encodeURIComponent(String(chaveVar).slice(0, 120)) + '.json';
+      if (metodo === 'GET') {
+        return sondarPersistencia().then(function (modo) {
+          if (modo === 'tabelas')
+            return rpc('hotel_ler_variavel', { p_chave: chaveVar })
+              .then(function (l) {
+                return l && l.length ? l[0].valor : null;
+              });
+          if (modo === 'storage')
+            return storageLer(arquivoVar).then(function (o) {
+              return o ? o.valor : null;
+            });
+          return null;
+        }).then(function (valor) {
+          return respostaJson({ valor: valor });
+        });
+      }
+      return sondarPersistencia().then(function (modo) {
+        if (modo === 'tabelas')
+          return rpc('hotel_gravar_variavel', { p_chave: chaveVar,
+            p_valor: corpo.valor === undefined ? null : corpo.valor });
+        if (modo === 'storage')
+          return storageGravar(arquivoVar, { chave: chaveVar,
+            valor: corpo.valor === undefined ? null : corpo.valor,
+            atualizadoEm: Date.now() });
+        return false;
+      }).then(function () { return respostaJson({ ok: true }); });
+    }
+    if (rota === '/construir') {
+      // Nenhum codigo do jogo chama esta rota; sem equivalente
+      // honesto fora do servidor Node dele.
       return Promise.reject(new TypeError(
         'Recurso do servidor Node ainda nao ligado'));
     }

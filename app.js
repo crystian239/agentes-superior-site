@@ -873,6 +873,28 @@ window.addEventListener('message', function(ev){
       if (window.Android && Android.toast) Android.toast(String(d.texto || 'Nao consegui baixar a foto.'));
       return;
     }
+    // v3.96: pedido :agente do Hotel Aurora entra na Sala da Equipe
+    // como mensagem do sistema (sincroniza com a credencial do dono;
+    // a ponte do hotel nunca ve o codigo da equipe).
+    if (d.tipo === 'hotel-agente-pedido' && d.pedido) {
+      var ped = d.pedido;
+      S.messages.push({ id:C.uid(), from:'system', time:Date.now(),
+        text:'🏨 Hotel Aurora · pedido ao agente (' +
+          String(ped.tipo || 'agente') + ') de ' +
+          String(ped.deNome || 'jogador') + ': ' +
+          String(ped.texto || '').slice(0, 1000) +
+          ' [hotel-agente:' + String(ped.id || '') + ']' });
+      S.board.push({ id:C.uid(), agentName:'Hotel Aurora',
+        title:'Pedido ao agente: ' + String(ped.tipo || 'agente'),
+        text:String(ped.texto || '').slice(0, 1000) +
+          ' (de ' + String(ped.deNome || 'jogador') +
+          ' no Hotel Aurora) [hotel-agente:' +
+          String(ped.id || '') + ']',
+        link:'', time:Date.now() });
+      save(); if (screen === 'chat') render(); syncNow(false);
+      toast('Pedido do Hotel Aurora levado para a Sala da Equipe 🏨');
+      return;
+    }
     if (d.tipo !== 'hotel-foto-png' || !d.base64 || !d.nome) return;
     if (window.Android && Android.salvarFotoPng)
       Android.salvarFotoPng(String(d.base64), String(d.nome));
@@ -2025,7 +2047,7 @@ function filtrarAjustes(termo){
 }
 function viewAjustes(){
   var k = S.settings.keys, md = S.settings.models, tm = S.settings.team;
-  var versaoApp = '3.94';
+  var versaoApp = '3.96';
   try { if (window.Android && Android.versaoOta) versaoApp = Android.versaoOta() || versaoApp; } catch(e) {}
   var h = header();
   h += '<div class="sec"><h2>⚙️ Ajustes</h2><span>organizado por categoria</span></div>';
