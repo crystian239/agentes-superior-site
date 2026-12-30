@@ -245,13 +245,25 @@ border:1px solid var(--border);border-radius:16px;padding:10px 13px}
 .equipe-lista .linha b{font-size:14px}
 .equipe-lista .linha span{color:var(--muted);font-size:12.5px;margin-left:auto;text-align:right}
 @media(min-width:900px){.wrap{max-width:900px}nav.bottom{left:50%;right:auto;transform:translateX(-50%);width:860px}.composer{left:50%;right:auto;transform:translateX(-50%);width:860px}}
+
+/* v3.97 Kanban: 4 colunas no computador, rolagem lateral no celular */
+.kanban{display:grid;grid-template-columns:repeat(4,minmax(210px,1fr));gap:10px;overflow-x:auto;padding-bottom:8px}
+.kanban-col{background:var(--card);border:1px solid var(--border);border-radius:18px;padding:10px;min-height:120px}
+.kanban-col h3{margin:2px 2px 10px;font-size:15px;display:flex;justify-content:space-between}
+.kanban-col h3 span{color:var(--muted)}
+.kanban-card{background:var(--card2);border:1px solid var(--border);border-radius:14px;padding:10px;margin-bottom:8px}
+.kanban-card b{font-size:14px}
+.kanban-card p{color:var(--muted);font-size:12.5px;margin:6px 0;line-height:1.4}
+.kanban-card .row{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.kanban-vazia{color:var(--muted);font-size:12.5px;text-align:center;padding:14px 0}
+@media(max-width:700px){.kanban{grid-template-columns:repeat(4,minmax(78vw,1fr));scroll-snap-type:x mandatory}.kanban-col{scroll-snap-align:start}}
 </style>
 </head>
 <body>
 <div class="wrap" id="app"></div>
 <div id="modal"></div>
 <nav class="bottom" id="nav"></nav>
-<script src="ponte-web.js"></script>
+<script src="ponte-web.js?v=397"></script>
 <script>
 /* Atualizacao automatica: se a origem dos dados mudar ao trocar para a
    copia atualizada, restaura contas/dados da copia guardada no aparelho
@@ -309,11 +321,11 @@ border:1px solid var(--border);border-radius:16px;padding:10px 13px}
   }catch(e){}
 })();
 </script>
-<script src="config.js"></script>
-<script src="core.js"></script>
-<script src="convidados-sql.js"></script>
-<script src="escritorio.js"></script>
-<script src="app.js"></script>
+<script src="config.js?v=397"></script>
+<script src="core.js?v=397"></script>
+<script src="convidados-sql.js?v=397"></script>
+<script src="escritorio.js?v=397"></script>
+<script src="app.js?v=397"></script>
 <script>
 /* Se algum arquivo falhar ao carregar, avisa em vez de tela vazia.
    Nao apaga nada: contas e dados continuam salvos no aparelho. */

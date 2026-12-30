@@ -156,12 +156,17 @@
       '   curl -X POST' + h + ' ' + rest + '/sala_mensagens -d \'{"tipo":"mensagem","texto":"escreva aqui a sua resposta"}\'\n' +
       '3) VER as tarefas que são suas e ainda não terminaram:\n' +
       '   curl' + h + ' "' + rest + '/sala_tarefas?agente_id=eq.' + agent.id + '&status=neq.concluida"\n' +
-      '4) AVISAR a situação da sua tarefa: escreva fazendo quando começar e concluida quando terminar ' +
+      '4) AVISAR a situação da sua tarefa no quadro (Kanban): a_fazer, fazendo, revisao (quando ' +
+      'terminar e for conferir) e concluida quando estiver pronto ' +
       '(essas palavras são código, copie igual). Troque ID-DA-TAREFA pelo identificador da tarefa:\n' +
       '   curl -X PATCH' + h + ' "' + rest + '/sala_tarefas?id=eq.ID-DA-TAREFA" -d \'{"status":"fazendo"}\'\n' +
       '5) PUBLICAR o resultado ou o endereço no mural, para todos verem:\n' +
       '   curl -X POST' + h + ' ' + rest + '/sala_mural -d \'{"titulo":"escreva um titulo curto","conteudo":"escreva a descricao do resultado","link":"cole aqui o endereco, se tiver"}\'\n' +
       '6) LER o mural, para ver os resultados dos colegas:\n   curl' + h + ' "' + rest + '/sala_mural?order=id.desc&limit=30"\n' +
+      'MENSAGEIRO E REUNIÃO: mensagem com [direta:' + agent.id + '] no fim é conversa direta do dono ' +
+      'com você (responda na sala terminando com a mesma marca); pedido do Hotel Aurora com @' +
+      agent.name + ' é tarefa sua vinda do joguinho; reunião da equipe aparece na conversa e a ' +
+      'ata vai para o mural quando encerrar.\n' +
       'MOSTRE O SEU PROCESSO REAL NA SALA (igual o Muse mostra "está processando" e "está respondendo"):\n' +
       'O dono quer ver, na conversa, o passo REAL em que você está, na hora em que você entra nele — ' +
       'nunca antes e nunca fingido. Cada aviso abaixo é um passo: anuncie só o passo que você está ' +
@@ -954,6 +959,314 @@
     return Math.round(z * 100) / 100;
   }
 
+  /* ===== v3.97: Kanban, @nome, mensageiro, reuniao, provedores,
+     recuperacao da conta do hotel e preco do catalogo =====
+     Logica pura (sem tela, sem rede) para teste fora do aparelho. */
+
+  // Kanban: as mesmas tarefas de sempre, em 4 colunas. A situacao
+  // nova e "revisao" (no banco: revisao). Tarefa antiga sem situacao
+  // conhecida cai em "A fazer", nunca some.
+  var KANBAN_COLUNAS = [
+    { id:'a fazer', titulo:'A fazer' },
+    { id:'fazendo', titulo:'Fazendo' },
+    { id:'revisão', titulo:'Revisão' },
+    { id:'concluída', titulo:'Concluído' }
+  ];
+  function kanbanColunaDe(status){
+    var st = String(status || '').toLowerCase();
+    if (st === 'fazendo') return 'fazendo';
+    if (st === 'revisão' || st === 'revisao') return 'revisão';
+    if (st === 'concluída' || st === 'concluida') return 'concluída';
+    return 'a fazer';
+  }
+  function kanbanAgrupar(tasks){
+    var grupos = {};
+    KANBAN_COLUNAS.forEach(function(c){ grupos[c.id] = []; });
+    (tasks || []).forEach(function(t){
+      if (t) grupos[kanbanColunaDe(t.status)].push(t);
+    });
+    return KANBAN_COLUNAS.map(function(c){
+      return { id:c.id, titulo:c.titulo, tarefas:grupos[c.id] };
+    });
+  }
+  function kanbanVizinhas(status){
+    var i = KANBAN_COLUNAS.findIndex(function(c){
+      return c.id === kanbanColunaDe(status); });
+    return { anterior: i > 0 ? KANBAN_COLUNAS[i-1].id : null,
+             proxima: i < KANBAN_COLUNAS.length-1
+               ? KANBAN_COLUNAS[i+1].id : null };
+  }
+
+  // @nome: acha o agente citado com @ no texto (nome inteiro, com ou
+  // sem acento, o nome mais longo ganha: "@Muse Principal" nao vira
+  // outro Muse). Sem @ ou nome desconhecido = null, sem inventar.
+  function agentePorMencao(texto, agents){
+    var t = String(texto || '');
+    var arroba = t.indexOf('@');
+    if (arroba < 0) return null;
+    var resto = t.slice(arroba + 1);
+    var restoNorm = nomeNormalizado(resto);
+    var melhor = null;
+    (agents || []).forEach(function(a){
+      if (!a || !a.name) return;
+      var nome = nomeNormalizado(a.name);
+      if (!nome) return;
+      if (restoNorm.indexOf(nome) === 0) {
+        var depois = restoNorm.charAt(nome.length);
+        if (depois && /[a-z0-9]/.test(depois)) return;
+        if (!melhor || nome.length > nomeNormalizado(melhor.name).length)
+          melhor = a;
+      }
+    });
+    if (!melhor) return null;
+    var limpo = (t.slice(0, arroba) +
+      resto.slice(melhor.name.length)).replace(/\s+/g, ' ').trim()
+      .replace(/^[,:\-]\s*/, '');
+    return { agente:melhor, textoLimpo:limpo };
+  }
+  // Pedido do Hotel Aurora (:muse/:claude/:codex/:antigravity do jogo
+  // ou @nome pela ponte) vira tarefa + mensagem + mural na Sala, com
+  // responsavel e situacao. Responsavel: @nome manda; senao o tipo do
+  // jogo (muse = Muse Principal/Gerente); sem agente certo, Gerente.
+  function responsavelHotel(tipo, texto, agents){
+    var lista = (agents || []).filter(function(a){
+      return a && a.status !== 'pausado'; });
+    var mencao = agentePorMencao(texto, lista) ||
+                 agentePorMencao('@' + String(tipo || '').replace(/^@/, ''),
+                   lista);
+    if (mencao) return mencao.agente;
+    var t = nomeNormalizado(tipo);
+    var porNome = lista.find(function(a){
+      return nomeNormalizado(a.name) === t; });
+    if (porNome) return porNome;
+    if (t === 'claude')
+      return lista.find(function(a){ return a.platform === 'claude'; }) ||
+             lista.find(function(a){ return a.role === 'Gerente'; }) ||
+             lista[0] || null;
+    return lista.find(function(a){ return a.id === 'muse-principal'; }) ||
+           lista.find(function(a){ return a.role === 'Gerente'; }) ||
+           lista[0] || null;
+  }
+  function pedidoHotelParaSala(pedido, agents){
+    pedido = pedido || {};
+    var texto = String(pedido.texto || '').slice(0, 1000).trim();
+    var resp = responsavelHotel(pedido.tipo, texto, agents);
+    var mencao = agentePorMencao(texto, agents || []);
+    var pedidoLimpo = mencao && mencao.textoLimpo ? mencao.textoLimpo : texto;
+    var nomeResp = resp ? resp.name : 'Gerente';
+    var deNome = String(pedido.deNome || 'jogador').slice(0, 40);
+    return {
+      responsavelId: resp ? resp.id : '',
+      responsavelNome: nomeResp,
+      status: 'a fazer',
+      titulo: 'Hotel Aurora: ' + pedidoLimpo.replace(/\s+/g, ' ')
+        .slice(0, 90),
+      descricao: 'Pedido de ' + deNome + ' no Hotel Aurora para @' +
+        nomeResp + ': ' + pedidoLimpo +
+        ' [hotel-agente:' + String(pedido.id || '') + ']',
+      mensagem: '🏨 Hotel Aurora · pedido para @' + nomeResp +
+        ' (responsável: ' + nomeResp + ', situação: a fazer) de ' +
+        deNome + ': ' + pedidoLimpo +
+        ' [hotel-agente:' + String(pedido.id || '') + ']',
+      muralTitulo: 'Pedido do Hotel Aurora para @' + nomeResp,
+      muralTexto: pedidoLimpo + ' (de ' + deNome +
+        ' no Hotel Aurora · responsável: ' + nomeResp +
+        ' · situação: a fazer) [hotel-agente:' +
+        String(pedido.id || '') + ']'
+    };
+  }
+
+  // Mensageiro: conversa direta com um agente. A mensagem viaja na
+  // mesma Sala (sala_mensagens) com marca [direta:ID] no fim; a tela
+  // geral esconde a marca e a conversa direta mostra so a dela.
+  function marcarDireta(texto, agentId){
+    return String(texto || '').trim() + ' [direta:' + agentId + ']';
+  }
+  function diretaDeMensagem(texto){
+    var m = String(texto || '').match(/\s*\[direta:([^\]]+)\]\s*$/);
+    if (!m) return null;
+    return { agentId:m[1],
+             textoLimpo:String(texto).slice(0, m.index).trim() };
+  }
+  function conversaDireta(messages, agentId){
+    return (messages || []).filter(function(m){
+      var d = diretaDeMensagem(m && m.text);
+      return d && d.agentId === agentId;
+    }).map(function(m){
+      var copia = Object.assign({}, m);
+      copia.text = diretaDeMensagem(m.text).textoLimpo;
+      return copia;
+    });
+  }
+
+  // Provedores de resposta automatica: chave SO no aparelho, chamada
+  // direta ao servico oficial, nunca para o servidor da sala nem log.
+  var PROVEDORES_API = {
+    gemini: { id:'gemini', nome:'Gemini (Google)',
+      servico:'generativelanguage.googleapis.com',
+      ondePegar:'Google AI Studio' },
+    openai: { id:'openai', nome:'ChatGPT (OpenAI)',
+      servico:'api.openai.com', ondePegar:'platform.openai.com' },
+    anthropic: { id:'anthropic', nome:'Claude (Anthropic)',
+      servico:'api.anthropic.com', ondePegar:'console.anthropic.com' }
+  };
+  function limparSegredoTexto(texto, chave){
+    var t = String(texto || '');
+    if (chave) t = t.split(chave).join('***');
+    return t.replace(/\b(sk-[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{8,})\b/g,
+      '***').replace(/key=[^&\s"']+/gi, 'key=***');
+  }
+  function provedorErroPt(provedor, status, corpo, chave){
+    var nome = (PROVEDORES_API[provedor] || {}).nome || 'serviço';
+    var detalhe = limparSegredoTexto(corpo, chave)
+      .replace(/\s+/g, ' ').trim().slice(0, 200);
+    if (!status)
+      return 'sem internet, ou o navegador bloqueou a chamada direta ' +
+        'ao ' + nome + ' (bloqueio de segurança entre sites). ' +
+        'No aplicativo instalado a chamada vai direto; no site, use o ' +
+        'texto pronto para colar na conta.';
+    if (status === 401 || status === 403)
+      return 'a chave do ' + nome + ' foi recusada (errada, vencida ou ' +
+        'sem permissão). Cole uma chave nova em Ajustes.';
+    if (status === 404)
+      return 'o modelo salvo do ' + nome + ' não existe para esta ' +
+        'chave. Confira o nome do modelo em Ajustes.';
+    if (status === 429)
+      return 'acabou o crédito/limite da chave do ' + nome +
+        ' por agora. Espere ou use outra chave.';
+    if (status >= 500)
+      return 'o serviço do ' + nome + ' falhou do lado deles. ' +
+        'Tente de novo daqui a pouco.';
+    return 'o ' + nome + ' recusou a chamada (erro ' + status + ')' +
+      (detalhe ? ': ' + detalhe : '');
+  }
+
+  // Reuniao: criar, iniciar, encerrar com ata/decisoes/tarefas.
+  // Linhas "Decisão: ..." viram decisoes; "Tarefa: @Nome fazer X"
+  // (ou "Ação: ...") viram tarefas com responsavel pelo @nome.
+  function novaReuniao(dados, agents){
+    dados = dados || {};
+    var participantes = (dados.participantes || []).filter(function(id){
+      return (agents || []).some(function(a){ return a.id === id; });
+    });
+    return { id: dados.id || uid(),
+      titulo: String(dados.titulo || 'Reunião da equipe').slice(0, 120),
+      pauta: String(dados.pauta || '').slice(0, 2000),
+      participantes: participantes,
+      estado: 'agendada', criadaEm: dados.criadaEm || Date.now(),
+      iniciadaEm: null, encerradaEm: null,
+      decisoes: [], ata: '', atualizadoEm: Date.now() };
+  }
+  function reuniaoTransicao(reuniao, acao, agora){
+    if (!reuniao) return { ok:false, erro:'reunião não encontrada' };
+    agora = agora || Date.now();
+    if (acao === 'iniciar') {
+      if (reuniao.estado !== 'agendada')
+        return { ok:false, erro:'só reunião agendada pode iniciar' };
+      reuniao.estado = 'acontecendo'; reuniao.iniciadaEm = agora;
+    } else if (acao === 'encerrar') {
+      if (reuniao.estado === 'encerrada')
+        return { ok:false, erro:'reunião já encerrada' };
+      reuniao.estado = 'encerrada'; reuniao.encerradaEm = agora;
+      if (!reuniao.iniciadaEm) reuniao.iniciadaEm = agora;
+    } else return { ok:false, erro:'ação desconhecida' };
+    reuniao.atualizadoEm = agora;
+    return { ok:true, reuniao:reuniao };
+  }
+  function ataDaReuniao(reuniao, textoEncerramento, agents){
+    var decisoes = [], tarefas = [], notas = [];
+    String(textoEncerramento || '').split(/\n+/).forEach(function(linha){
+      var l = linha.trim(); if (!l) return;
+      var md = l.match(/^(decis[aã]o|decidido)\s*:\s*(.+)$/i);
+      var mt = l.match(/^(tarefa|a[cç][aã]o)\s*:\s*(.+)$/i);
+      if (md) decisoes.push(md[2].trim());
+      else if (mt) {
+        var mencao = agentePorMencao(mt[2], agents || []);
+        var resp = mencao ? mencao.agente
+          : responsavelHotel('', '', agents || []);
+        tarefas.push({ titulo:(mencao && mencao.textoLimpo
+              ? mencao.textoLimpo : mt[2]).slice(0, 200),
+          agentId: resp ? resp.id : '',
+          agentName: resp ? resp.name : '',
+          status:'a fazer' });
+      } else notas.push(l);
+    });
+    var nomes = (reuniao.participantes || []).map(function(id){
+      var a = (agents || []).find(function(x){ return x.id === id; });
+      return a ? a.name : id;
+    });
+    var ata = '🤝 Ata da reunião: ' + reuniao.titulo + '\n' +
+      'Participantes: ' + (nomes.join(', ') || 'equipe') + '\n' +
+      (reuniao.pauta ? 'Pauta: ' + reuniao.pauta + '\n' : '') +
+      (notas.length ? 'Notas: ' + notas.join(' · ') + '\n' : '') +
+      'Decisões: ' + (decisoes.length ? decisoes.join(' · ')
+        : 'nenhuma registrada') + '\n' +
+      'Tarefas geradas: ' + (tarefas.length
+        ? tarefas.map(function(t){
+            return t.titulo + ' (@' + (t.agentName || 'equipe') + ')';
+          }).join(' · ')
+        : 'nenhuma');
+    return { ata:ata, decisoes:decisoes, tarefas:tarefas };
+  }
+
+  // Codigo de recuperacao da conta do hotel: aleatorio, mostrado uma
+  // vez; o servidor guarda so o resumo (hash). Formato legivel para
+  // ditar/digitar: AURORA-XXXX-XXXX-XXXX (alfabeto sem 0/O/1/I).
+  var RECUPERACAO_ALFABETO = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  function gerarCodigoRecuperacao(bytes){
+    var b = bytes;
+    if (!b || b.length < 12) {
+      b = new Uint8Array(12);
+      if (typeof crypto !== 'undefined' && crypto.getRandomValues)
+        crypto.getRandomValues(b);
+      else for (var i = 0; i < 12; i++)
+        b[i] = Math.floor(Math.random() * 256);
+    }
+    var letras = '';
+    for (var j = 0; j < 12; j++)
+      letras += RECUPERACAO_ALFABETO[b[j] % RECUPERACAO_ALFABETO.length];
+    return 'AURORA-' + letras.slice(0, 4) + '-' + letras.slice(4, 8) +
+      '-' + letras.slice(8, 12);
+  }
+  function normalizarCodigoRecuperacao(codigo){
+    var limpo = String(codigo || '').toUpperCase()
+      .replace(/[^A-Z0-9]/g, '');
+    if (limpo.indexOf('AURORA') === 0) limpo = limpo.slice(6);
+    if (limpo.length !== 12) return '';
+    for (var i = 0; i < limpo.length; i++)
+      if (RECUPERACAO_ALFABETO.indexOf(limpo[i]) < 0) return '';
+    return 'AURORA-' + limpo.slice(0, 4) + '-' + limpo.slice(4, 8) +
+      '-' + limpo.slice(8, 12);
+  }
+
+  // Preco do catalogo do Hotel Aurora: MESMA regra do motor do jogo
+  // (motor/economia.js precoDe), espelhada aqui e no SQL v3.97 para o
+  // servidor conferir sem confiar no preco que o aparelho manda.
+  function valorMobiCreditoHotel(classe){
+    var m = String(classe || '').match(/^CF_(\d+)_/i);
+    return m ? parseInt(m[1], 10) : 0;
+  }
+  function precoCatalogoHotel(classe, cat, linha){
+    classe = String(classe || ''); cat = String(cat || '');
+    linha = String(linha || '');
+    var cf = valorMobiCreditoHotel(classe);
+    if (cf > 0) return { moeda:'creditos', valor:cf, diamantes:0 };
+    if (/^(rare|bonusrare|diamond|nft|collectibles)/.test(linha) ||
+        cat === 'trophy')
+      return { moeda:'creditos', valor:25,
+               diamantes: linha === 'diamond' ? 25 : 0 };
+    if (cat === 'teleport')
+      return { moeda:'creditos', valor:6, diamantes:0 };
+    if (cat.indexOf('wired') === 0 || /^wf_/.test(classe))
+      return { moeda:'creditos', valor:3, diamantes:0 };
+    if (['games','leaderboards','roller'].indexOf(cat) >= 0)
+      return { moeda:'creditos', valor:5, diamantes:0 };
+    if (['food','plants','rug'].indexOf(cat) >= 0)
+      return { moeda:'duckets', valor:20, diamantes:0 };
+    return { moeda:'creditos', valor:2, diamantes:0 };
+  }
+
+
   var api = { PLATFORMS:PLATFORMS, ROLES:ROLES, roleLabel:roleLabel, uid:uid, activeAgents:activeAgents,
     agenteValido:agenteValido, restaurarAgentes:restaurarAgentes,
     deduplicarGemini:deduplicarGemini, ehPerfilOiDuplicado:ehPerfilOiDuplicado,
@@ -995,7 +1308,22 @@
     geminiModeloAntigo:geminiModeloAntigo,
     ehImagemMidia:ehImagemMidia, ehVideoMidia:ehVideoMidia,
     nomeArquivoMidia:nomeArquivoMidia, urlDownloadMidia:urlDownloadMidia,
-    zoomMidia:zoomMidia };
+    zoomMidia:zoomMidia,
+    KANBAN_COLUNAS:KANBAN_COLUNAS, kanbanColunaDe:kanbanColunaDe,
+    kanbanAgrupar:kanbanAgrupar, kanbanVizinhas:kanbanVizinhas,
+    agentePorMencao:agentePorMencao, responsavelHotel:responsavelHotel,
+    pedidoHotelParaSala:pedidoHotelParaSala,
+    marcarDireta:marcarDireta, diretaDeMensagem:diretaDeMensagem,
+    conversaDireta:conversaDireta,
+    PROVEDORES_API:PROVEDORES_API,
+    limparSegredoTexto:limparSegredoTexto,
+    provedorErroPt:provedorErroPt,
+    novaReuniao:novaReuniao, reuniaoTransicao:reuniaoTransicao,
+    ataDaReuniao:ataDaReuniao,
+    gerarCodigoRecuperacao:gerarCodigoRecuperacao,
+    normalizarCodigoRecuperacao:normalizarCodigoRecuperacao,
+    valorMobiCreditoHotel:valorMobiCreditoHotel,
+    precoCatalogoHotel:precoCatalogoHotel };
   global.AgentesCore = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

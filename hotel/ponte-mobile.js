@@ -708,6 +708,19 @@
       return r.json().catch(function () { return null; });
     });
   }
+  // Como rpc(), mas diz o status: 404 = funcao do SQL v3.97 ainda
+  // nao aplicada (fallback honesto); outro erro = erro de verdade.
+  function rpcDetalhado(nome, args) {
+    return sbPedido('/rest/v1/rpc/' + nome, { method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(args || {}) }).then(function (r) {
+      if (!r) return { ok: false, status: 0, dados: null };
+      return r.json().catch(function () { return null; })
+        .then(function (dados) {
+          return { ok: r.ok, status: r.status, dados: dados };
+        });
+    });
+  }
   function storageLer(caminho) {
     return sbPedido('/storage/v1/object/public/equipe/hotel/' +
       caminho + '?t=' + Date.now()).then(function (r) {
@@ -1098,6 +1111,279 @@
       return false;
     });
   }
+  // ---- v3.97: pedido @nome/:agente e retorno visivel no jogo
+  function enviarPedidoAgente(tipo, texto, lugar) {
+    var pedido = { id: 'ag-' + Date.now().toString(36) + '-' +
+        Math.random().toString(36).slice(2, 8),
+      deId: meuId, deNome: meuNome(),
+      tipo: String(tipo || 'agente').slice(0, 40),
+      texto: String(texto || '').slice(0, 1000),
+      lugar: lugar || null, sala: salaAtual || '',
+      status: 'pendente', criadoEm: Date.now() };
+    if (!pedido.texto) return Promise.resolve(null);
+    try {
+      var meus = JSON.parse(localStorage.getItem(
+        'hotel-superior-meus-pedidos') || '[]');
+      meus.push(pedido.id);
+      localStorage.setItem('hotel-superior-meus-pedidos',
+        JSON.stringify(meus.slice(-30)));
+    } catch (e) {}
+    return persistirPedidoAgente(pedido).then(function () {
+      difundir(topicoGeral, 'agente-pedido', pedido);
+      // O aplicativo pai leva para a Sala da Equipe (ele tem a
+      // credencial; a ponte nunca ve o codigo da equipe).
+      try {
+        if (window.parent && window.parent !== window)
+          window.parent.postMessage({ tipo: 'hotel-agente-pedido',
+            pedido: pedido }, '*');
+      } catch (e) {}
+      return pedido;
+    });
+  }
+  // Retorno do pedido: a Sala responde na fila (status/retorno) e o
+  // jogador recebe aqui no jogo como mensagem da equipe, uma vez
+  // por mudanca. Sem SQL v3.97, le o status da fila que ja existe.
+  var retornosVistos = {};
+  try {
+    retornosVistos = JSON.parse(localStorage.getItem(
+      'hotel-superior-retornos-vistos') || '{}');
+  } catch (e) {}
+  function conferirRetornosPedidos() {
+    var meus = [];
+    try {
+      meus = JSON.parse(localStorage.getItem(
+        'hotel-superior-meus-pedidos') || '[]');
+    } catch (e) {}
+    if (!meus.length) return;
+    var entregarRetorno = function (ped) {
+      if (!ped || !ped.id) return;
+      var chave = ped.id + ':' + ped.status + ':' +
+        hashTexto(ped.retorno || '');
+      if (retornosVistos[chave]) return;
+      if (ped.status === 'pendente' && !ped.retorno) return;
+      retornosVistos[chave] = Date.now();
+      try {
+        localStorage.setItem('hotel-superior-retornos-vistos',
+          JSON.stringify(retornosVistos));
+      } catch (e) {}
+      entregar({ dm: { de: 'Equipe', hora: Date.now(),
+        texto: ped.retorno || (ped.status === 'feito'
+          ? 'Seu pedido ao agente foi concluído. Veja na Sala da Equipe.'
+          : 'Seu pedido ao agente mudou de situação: ' + ped.status) } });
+    };
+    sondarPersistencia().then(function (modo) {
+      if (modo === 'tabelas') {
+        return rpcDetalhado('hotel_ler_meus_pedidos',
+          { p_de_id: meuId }).then(function (r) {
+          if (r.ok && Array.isArray(r.dados)) {
+            r.dados.forEach(entregarRetorno);
+            return;
+          }
+          // SQL v3.97 nao aplicado: fila antiga, so status.
+          return rpc('hotel_ler_fila_agentes',
+            { p_status: 'feito' }).then(function (lista) {
+            (lista || []).forEach(function (ped) {
+              if (meus.indexOf(ped.id) >= 0) entregarRetorno(ped);
+            });
+          });
+        });
+      }
+      if (modo === 'storage')
+        return Promise.all(meus.map(function (id) {
+          return storageLer('agentes-fila/' + id + '.json');
+        })).then(function (lista) {
+          lista.forEach(entregarRetorno);
+        });
+    }).catch(function () {});
+  }
+  setInterval(conferirRetornosPedidos, 30000);
+  setTimeout(conferirRetornosPedidos, 8000);
+
+  // ---- v3.97: catalogo/creditos validados no servidor (Supabase)
+  // A ponte manda so classe/quantidade; preco, saldo e inventario
+  // sao conferidos na funcao do banco (atomico, estado travado).
+  // Sem o SQL v3.97 aplicado (404), recusa aqui e o motor local do
+  // jogo faz pela regra dele, com aviso honesto uma vez.
+  var avisoCatalogoLocal = false;
+  function avisarCatalogoLocal() {
+    if (avisoCatalogoLocal) return;
+    avisoCatalogoLocal = true;
+    avisarFoto('Compra pela regra local: a validação no servidor ' +
+      'ainda não foi aplicada (SQL v3.97 no Supabase).');
+  }
+  function sincronizarContaAgora() {
+    var estado = estadoSalvo();
+    if (!estado) return Promise.resolve(false);
+    estado._atualizadoEm = Date.now();
+    try { localStorage.setItem(CHAVE, JSON.stringify(estado)); }
+    catch (e) {}
+    return rpc('hotel_salvar_conta', { p_id: meuId,
+      p_nome: estado.nome || meuNome(),
+      p_estado: estadoParaNuvem(estado, true) })
+      .then(function (r) { return r === true; });
+  }
+  function economiaServidor(corpo) {
+    return sondarPersistencia().then(function (modo) {
+      if (modo !== 'tabelas') return null;
+      return sincronizarContaAgora().then(function () {
+        if (corpo.acao === 'comprar')
+          return rpcDetalhado('hotel_comprar_catalogo', {
+            p_id: meuId, p_classe: String(corpo.classe || ''),
+            p_qtd: Math.max(1, Math.min(100,
+              Math.floor(+corpo.qtd || 1))),
+            p_usar_bc: !!corpo.usarBc });
+        return rpcDetalhado('hotel_resgatar_credito', {
+          p_id: meuId, p_classe: String(corpo.classe || '') });
+      });
+    }).then(function (r) {
+      if (!r || r.status === 404 || r.status === 0) return null;
+      var d = r.dados;
+      if (Array.isArray(d)) d = d[0];
+      if (!r.ok || !d) return null;
+      if (d.ok === false)
+        return respostaJson({ erro: d.erro || 'Saldo insuficiente.' },
+          400);
+      // Carteira que o servidor devolveu manda no aparelho tambem.
+      var est = estadoSalvo() || {};
+      if (d.carteira) {
+        est.moedas = { creditos: d.carteira.creditos,
+          duckets: d.carteira.duckets,
+          diamantes: d.carteira.diamantes };
+        est.hcAte = d.carteira.hcAte; est.bcAte = d.carteira.bcAte;
+        est.bcUsados = d.carteira.bcUsados;
+        est.bcLimite = d.carteira.bcLimite;
+        est._atualizadoEm = Date.now();
+        try { localStorage.setItem(CHAVE, JSON.stringify(est)); }
+        catch (e) {}
+      }
+      return respostaJson({ ok: true, carteira: d.carteira,
+        custo: d.custo, cashback: d.cashback || 0, valor: d.valor,
+        validadoServidor: true });
+    }).catch(function () { return null; });
+  }
+
+  // ---- v3.97: conta em outro aparelho (codigo de recuperacao)
+  // Codigo aleatorio mostrado uma vez pelo aplicativo pai; aqui so
+  // o resumo (SHA-256) vai para o servidor. Restaurar consome o
+  // codigo e adota a conta guardada; gerar de novo revoga o antigo.
+  var REC_ALFABETO = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  function gerarCodigoRecuperacao() {
+    var b = new Uint8Array(12);
+    if (window.crypto && crypto.getRandomValues)
+      crypto.getRandomValues(b);
+    else for (var i = 0; i < 12; i++)
+      b[i] = Math.floor(Math.random() * 256);
+    var letras = '';
+    for (var j = 0; j < 12; j++)
+      letras += REC_ALFABETO[b[j] % REC_ALFABETO.length];
+    return 'AURORA-' + letras.slice(0, 4) + '-' + letras.slice(4, 8) +
+      '-' + letras.slice(8, 12);
+  }
+  function hashCodigoRecuperacao(codigo) {
+    var limpo = String(codigo || '').toUpperCase()
+      .replace(/[^A-Z0-9]/g, '');
+    if (limpo.indexOf('AURORA') === 0) limpo = limpo.slice(6);
+    var texto = 'hotel-aurora-recuperacao:' + limpo;
+    if (window.crypto && crypto.subtle && crypto.subtle.digest) {
+      return crypto.subtle.digest('SHA-256',
+        new TextEncoder().encode(texto)).then(function (buf) {
+        return Array.prototype.map.call(new Uint8Array(buf),
+          function (x) { return ('0' + x.toString(16)).slice(-2); })
+          .join('');
+      });
+    }
+    return Promise.reject(new Error(
+      'este aparelho nao tem o resumo seguro (SHA-256) disponivel'));
+  }
+  function responderRecuperacao(dados) {
+    try {
+      if (window.parent && window.parent !== window)
+        window.parent.postMessage(Object.assign(
+          { tipo: 'hotel-recuperacao-resposta' }, dados), '*');
+    } catch (e) {}
+  }
+  var ERRO_SQL_V397 = 'Falta aplicar o SQL v3.97 no Supabase ' +
+    '(api/hotel-servidor-v397.sql). Nenhum código foi guardado.';
+  if (window.addEventListener)
+  window.addEventListener('message', function (ev) {
+    var d = ev.data || {};
+    if (d.tipo !== 'hotel-recuperacao') return;
+    var acao = d.acao;
+    sondarPersistencia().then(function (modo) {
+      if (modo !== 'tabelas')
+        throw new Error(ERRO_SQL_V397);
+      if (acao === 'gerar') {
+        var codigo = gerarCodigoRecuperacao();
+        return sincronizarContaAgora()
+          .then(function () { return hashCodigoRecuperacao(codigo); })
+          .then(function (hash) {
+            return rpcDetalhado('hotel_gerar_recuperacao',
+              { p_id: meuId, p_hash: hash });
+          }).then(function (r) {
+            if (!r.ok || r.dados !== true)
+              throw new Error(r.status === 404 ? ERRO_SQL_V397
+                : 'O servidor recusou gerar o código agora.');
+            responderRecuperacao({ ok: true, acao: 'gerar',
+              codigo: codigo });
+          });
+      }
+      if (acao === 'estado') {
+        return rpcDetalhado('hotel_recuperacao_estado',
+          { p_id: meuId }).then(function (r) {
+          if (!r.ok)
+            throw new Error(r.status === 404 ? ERRO_SQL_V397
+              : 'Não consegui conferir agora.');
+          var linha = Array.isArray(r.dados) ? r.dados[0] : r.dados;
+          responderRecuperacao({ ok: true, acao: 'estado',
+            texto: linha && linha.criado_em
+              ? 'Você tem um código de recuperação ativo (gerado em ' +
+                new Date(linha.criado_em).toLocaleDateString('pt-BR') +
+                '). Gerar outro cancela esse.'
+              : 'Você ainda não tem código de recuperação. Gere um e guarde.' });
+        });
+      }
+      if (acao === 'revogar') {
+        return rpcDetalhado('hotel_revogar_recuperacao',
+          { p_id: meuId }).then(function (r) {
+          if (!r.ok)
+            throw new Error(r.status === 404 ? ERRO_SQL_V397
+              : 'Não consegui revogar agora.');
+          responderRecuperacao({ ok: true, acao: 'revogar',
+            texto: r.dados === true
+              ? 'Código de recuperação revogado. Ele não vale mais.'
+              : 'Não havia código ativo para revogar.' });
+        });
+      }
+      if (acao === 'restaurar') {
+        return hashCodigoRecuperacao(d.codigo).then(function (hash) {
+          return rpcDetalhado('hotel_restaurar_recuperacao',
+            { p_hash: hash });
+        }).then(function (r) {
+          if (!r.ok)
+            throw new Error(r.status === 404 ? ERRO_SQL_V397
+              : 'Não consegui restaurar agora.');
+          var linha = Array.isArray(r.dados) ? r.dados[0] : r.dados;
+          if (!linha || !linha.estado)
+            throw new Error('Código não confere (ou já foi usado/' +
+              'revogado). Confira o código guardado.');
+          // Adota a conta guardada: mesmo id, mesmo progresso.
+          meuId = linha.id;
+          try {
+            localStorage.setItem('hotel-superior-id', meuId);
+            var estado = linha.estado;
+            estado._atualizadoEm = Date.now();
+            localStorage.setItem(CHAVE, JSON.stringify(estado));
+          } catch (e) {}
+          responderRecuperacao({ ok: true, acao: 'restaurar' });
+          setTimeout(function () { location.reload(); }, 600);
+        });
+      }
+      throw new Error('Ação desconhecida.');
+    }).catch(function (e) {
+      responderRecuperacao({ ok: false, acao: acao,
+        erro: String(e && e.message || e) });
+    });
+  });
   function carregarEventos() {
     return sondarPersistencia().then(function (modo) {
       if (modo === 'tabelas')
@@ -1162,6 +1448,12 @@
       var fala = { deId: meuId, nome: meuNome(), modo: corpo.modo,
         texto: String(corpo.texto || '').slice(0, 500),
         para: corpo.para, x: corpo.x, y: corpo.y };
+      // v3.97: @nome na fala chama o agente da equipe (tarefa na
+      // Sala). A fala continua aparecendo na sala, como sempre.
+      if (/^@\S+/.test(fala.texto.trim()))
+        enviarPedidoAgente('@' + fala.texto.trim().slice(1)
+          .split(/\s+/)[0], fala.texto.trim(),
+          [fala.x, fala.y]);
       if (topicoSala) difundir(topicoSala, 'fala', fala);
       entregar({ modo: fala.modo, texto: fala.texto, nome: fala.nome,
         de: meuId, para: corpo.para ? (pessoasSala[corpo.para] || {}).nome
@@ -1452,8 +1744,20 @@
           de: meuNome(), classe: corpo.classe });
         return respostaJson({ ok: true });
       }
-      // comprar/resgatar_credito/troca_concluir: o motor local do
-      // jogo faz e o estado sincroniza; recusar ativa esse caminho.
+      if (corpo.acao === 'comprar' ||
+          corpo.acao === 'resgatar_credito') {
+        // v3.97: preco/saldo/inventario conferidos no servidor.
+        // Sem SQL aplicado, cai para o motor local do jogo (recusar
+        // a rota ativa esse caminho), com aviso honesto.
+        return economiaServidor(corpo).then(function (resposta) {
+          if (resposta) return resposta;
+          avisarCatalogoLocal();
+          throw new TypeError(
+            'Economia local do jogo (estado sincronizado)');
+        });
+      }
+      // troca_concluir: o motor local do jogo faz e o estado
+      // sincroniza; recusar ativa esse caminho.
       return Promise.reject(new TypeError(
         'Economia local do jogo (estado sincronizado)'));
     }
@@ -1469,24 +1773,10 @@
       return respostaJson({ ok: true });
     }
     if (rota === '/agente' && metodo === 'POST') {
-      var pedido = { id: 'ag-' + Date.now().toString(36) + '-' +
-          Math.random().toString(36).slice(2, 8),
-        deId: meuId, deNome: meuNome(),
-        tipo: String(corpo.tipo || 'agente').slice(0, 40),
-        texto: String(corpo.texto || '').slice(0, 1000),
-        lugar: corpo.lugar || null, sala: salaAtual || '',
-        status: 'pendente', criadoEm: Date.now() };
-      if (!pedido.texto)
+      if (!String(corpo.texto || '').trim())
         return respostaJson({ erro: 'Pedido vazio.' }, 400);
-      return persistirPedidoAgente(pedido).then(function () {
-        difundir(topicoGeral, 'agente-pedido', pedido);
-        // O aplicativo pai leva para a Sala da Equipe (ele tem a
-        // credencial; a ponte nunca ve o codigo da equipe).
-        try {
-          if (window.parent && window.parent !== window)
-            window.parent.postMessage({ tipo: 'hotel-agente-pedido',
-              pedido: pedido }, '*');
-        } catch (e) {}
+      return enviarPedidoAgente(corpo.tipo, corpo.texto,
+        corpo.lugar || null).then(function (pedido) {
         return respostaJson({ ok: true, id: pedido.id,
           status: 'pendente' });
       });

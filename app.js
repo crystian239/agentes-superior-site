@@ -5,7 +5,7 @@ var COLORS = ['#A6F750','#4CC9F0','#F72585','#FFB703','#B388FF','#FF8A65','#4ADE
 var DEFAULT_MODELS = { gemini:'gemini-2.5-flash', openai:'gpt-4o-mini', anthropic:'claude-3-5-haiku-latest' };
 
 function defaultState(){
-  return { agents: C.seedAgents(), messages: [], tasks: [], board: [], platform:'muse',
+  return { agents: C.seedAgents(), messages: [], tasks: [], board: [], reunioes: [], platform:'muse',
     settings:{ notificacoes:false, keys:{gemini:'',openai:'',anthropic:''}, models:Object.assign({},DEFAULT_MODELS),
       team:{ code:C.genTeamCode(), supabaseUrl:(window.AGENTES_CONFIG||{}).supabaseUrl||'', anonKey:(window.AGENTES_CONFIG||{}).anonKey||'',
         donoCredencial:'', credenciais:{}, participantes:[], convidados:[], convidadosSqlPendente:false, seguro:{ etapa:'desconhecida', registrado:false } } } };
@@ -76,6 +76,8 @@ estadosDaCopia().forEach(function(copia){
   if (Array.isArray(copia.board)) { if (!Array.isArray(S.board)) S.board = []; unirPorId(S.board, copia.board); }
 });
 if (!S.board) S.board = [];
+if (!Array.isArray(S.reunioes)) S.reunioes = []; // v3.97 reunioes da equipe
+if (S.mensageiroCom === undefined) S.mensageiroCom = null; // v3.97 conversa direta aberta
 if (S.settings.notificacoes === undefined) S.settings.notificacoes = false;
 if (!S.settings.team || S.settings.team.baseUrl !== undefined)
   S.settings.team = { code:(S.settings.team && S.settings.team.code) || C.genTeamCode(),
@@ -456,7 +458,9 @@ function viewChat(){
   h += '<div class="chatfixo"><div class="chathead"><button class="dots" onclick="go(\'contas\')" aria-label="Voltar">‹</button><div class="stack">' +
     act.slice(0,5).map(function(a){return avatar(a);}).join('')+'</div>' +
     '<div style="min-width:0"><b>Conversa geral da equipe</b><br><span>'+(act.length===1?'1 agente ativo':act.length+' agentes ativos')+' · você é o dono</span></div></div>';
-  h += '<div class="actions"><button class="btn" onclick="guestFriendsModal()">👥 Convidar amigos ('+convVivos+' de '+C.GUEST_MAX+')</button>' +
+  h += '<div class="actions"><button class="btn" onclick="go(\'mensageiro\')">💬 Mensageiro</button>' +
+    '<button class="btn" onclick="go(\'reuniao\')">🤝 Reunião</button>' +
+    '<button class="btn" onclick="guestFriendsModal()">👥 Convidar amigos ('+convVivos+' de '+C.GUEST_MAX+')</button>' +
     '<button class="btn icone" onclick="alternarBuscaChat()" aria-label="Pesquisar no chat" title="Pesquisar no chat">🔍</button>' +
     '<button class="btn icone" onclick="notificacoesModal()" aria-label="Notificações" title="Notificações">🔔</button></div>';
   if (buscaChatAberta)
@@ -473,7 +477,13 @@ function viewChat(){
       '(a chave chamada de API, do Gemini, ChatGPT ou Claude, em Ajustes) respondem aqui um depois do outro, '+
       'aproveitando o que o colega disse. Contas <b>Muse</b> e contas sem essa chave trabalham pelo '+
       'botão <b>Copiar texto pronto</b>: você cola na conta aberta e registra o retorno aqui — o aplicativo não finge resposta de agente.</p>';
-  S.messages.forEach(function(m){ h += msgHtml(m); });
+  // Conversa direta do mensageiro e sincronizacao de reuniao nao
+  // poluem a conversa geral (ficam nas telas delas).
+  S.messages.forEach(function(m){
+    if (C.diretaDeMensagem(m.text)) return;
+    if (/\[reuniao-sync:/.test(String(m.text || ''))) return;
+    h += msgHtml(m);
+  });
   // Bolha de presença REAL no fim da conversa, dentro do fluxo (estilo Muse):
   // só aparece quem anunciou o passo na sala agora há pouco, ou agente com
   // chave respondendo de verdade neste aparelho. Ninguém ativo = nada.
@@ -718,12 +728,18 @@ function decidirAprovacao(id, aprovado){
     (id ? ' (pedido ' + id + ')' : '') + '. Pode seguir' + (aprovado ? '.' : ' de outro jeito.');
   sendMission();
 }
+function textoSemMarcas(t){
+  return String(t || '')
+    .replace(/\s*\[hotel-agente:[^\]]+\]/g, '')
+    .replace(/\s*\[direta:[^\]]+\]/g, '')
+    .replace(/\s*\[reuniao-sync:[^\]]+\]/g, '');
+}
 function msgHtml(m){
   if (m.from==='system' && /\[ponte-canva:([^\]]+)\]/.test(String(m.text || ''))) {
     var chaveCanva = String(m.text).match(/\[ponte-canva:([^\]]+)\]/)[1];
     var pendenteCanva = S.settings.canvaBridge.pendentes[chaveCanva];
     return '<div class="msg system" id="'+msgDomId(m)+'"><div style="flex:1"><div class="bubble">'+
-      esc(String(m.text).replace(/\s*\[ponte-canva:[^\]]+\]/,''))+'</div>'+
+      esc(textoSemMarcas(String(m.text).replace(/\s*\[ponte-canva:[^\]]+\]/,'')))+'</div>'+
       (pendenteCanva ? '<div class="seenby">'+esc(C.canvaEstadoLabel(pendenteCanva.estado))+' — quem executa é o Muse Principal, Gerente e executor do Canva; você só loga na página oficial e ele termina escondido.</div>'+
         '<div class="msgbtns"><button onclick="pedirMuseCanva(\''+esc(chaveCanva)+'\')">🤖 Muse, faça no Canva por mim</button>'+
         '<button onclick="abrirCanvaOficial(\''+esc(chaveCanva)+'\')">🎨 Abrir Canva oficial</button>'+
@@ -781,7 +797,7 @@ function msgHtml(m){
     '<span class="dot'+(a&&a.status==='pausado'?' off':'')+'"></span></div>';
   return '<div class="msg'+(m.from==='owner'?' owner':'')+'" id="'+msgDomId(m)+'">'+av+'<div style="flex:1;min-width:0">'+
     '<div class="who"><b>'+esc(name)+'</b>'+tag+'<time>'+fmtTime(m.time)+'</time></div>'+
-    '<div class="bubble">'+anexoHtml(m.text)+'</div>'+aprovarHtml(m)+seenHtml(m)+'</div></div>';
+    '<div class="bubble">'+anexoHtml(textoSemMarcas(m.text))+'</div>'+aprovarHtml(m)+seenHtml(m)+'</div></div>';
 }
 /* ---------- escritório virtual (v1.7) ----------
    Cena aprovada pelo dono na prévia v5 (modelo da foto dele): escritório
@@ -873,26 +889,16 @@ window.addEventListener('message', function(ev){
       if (window.Android && Android.toast) Android.toast(String(d.texto || 'Nao consegui baixar a foto.'));
       return;
     }
-    // v3.96: pedido :agente do Hotel Aurora entra na Sala da Equipe
-    // como mensagem do sistema (sincroniza com a credencial do dono;
-    // a ponte do hotel nunca ve o codigo da equipe).
+    // v3.97: pedido do Hotel Aurora (:muse/:claude do jogo ou
+    // @nome pela ponte) entra na Sala da Equipe como TAREFA com
+    // responsavel e situacao, mensagem na conversa e item no mural.
+    // A ponte do hotel nunca ve o codigo da equipe nem credencial.
     if (d.tipo === 'hotel-agente-pedido' && d.pedido) {
-      var ped = d.pedido;
-      S.messages.push({ id:C.uid(), from:'system', time:Date.now(),
-        text:'🏨 Hotel Aurora · pedido ao agente (' +
-          String(ped.tipo || 'agente') + ') de ' +
-          String(ped.deNome || 'jogador') + ': ' +
-          String(ped.texto || '').slice(0, 1000) +
-          ' [hotel-agente:' + String(ped.id || '') + ']' });
-      S.board.push({ id:C.uid(), agentName:'Hotel Aurora',
-        title:'Pedido ao agente: ' + String(ped.tipo || 'agente'),
-        text:String(ped.texto || '').slice(0, 1000) +
-          ' (de ' + String(ped.deNome || 'jogador') +
-          ' no Hotel Aurora) [hotel-agente:' +
-          String(ped.id || '') + ']',
-        link:'', time:Date.now() });
-      save(); if (screen === 'chat') render(); syncNow(false);
-      toast('Pedido do Hotel Aurora levado para a Sala da Equipe 🏨');
+      receberPedidoHotel(d.pedido);
+      return;
+    }
+    if (d.tipo === 'hotel-recuperacao-resposta') {
+      receberRespostaRecuperacao(d);
       return;
     }
     if (d.tipo !== 'hotel-foto-png' || !d.base64 || !d.nome) return;
@@ -902,6 +908,66 @@ window.addEventListener('message', function(ev){
       Android.toast('Instale o APK novo do Agentes Superior para salvar a foto na galeria.');
   } catch(e) {}
 });
+function receberPedidoHotel(ped){
+  var idPedido = String(ped.id || '');
+  if (idPedido && S.tasks.some(function(t){ return t.hotelPedidoId === idPedido; }))
+    return; // mesmo pedido nao duplica tarefa/mensagem/mural
+  // @nome que nao e agente da equipe e so conversa no hotel: nao
+  // vira tarefa para o Gerente por engano.
+  if (String(ped.tipo || '').charAt(0) === '@' &&
+      !C.agentePorMencao(String(ped.texto || ''), S.agents) &&
+      !C.agentePorMencao(String(ped.tipo || ''), S.agents)) return;
+  var conv = C.pedidoHotelParaSala(ped, S.agents);
+  S.tasks.push({ id:C.uid(), title:conv.titulo, desc:conv.descricao,
+    agentId:conv.responsavelId, agentName:conv.responsavelNome,
+    status:conv.status, mission:String(ped.texto || ''),
+    hotelPedidoId:idPedido, hotelDeNome:String(ped.deNome || 'jogador'),
+    created:Date.now(), updatedAt:Date.now() });
+  S.messages.push({ id:C.uid(), from:'system', time:Date.now(),
+    text:conv.mensagem });
+  S.board.push({ id:C.uid(), agentName:'Hotel Aurora',
+    title:conv.muralTitulo, text:conv.muralTexto, link:'',
+    time:Date.now() });
+  save(); if (screen === 'chat' || screen === 'tarefas') render();
+  syncNow(false);
+  toast('Pedido do Hotel Aurora virou tarefa para @' +
+    conv.responsavelNome + ' 🏨');
+}
+// Retorno visivel do pedido do hotel: situacao da tarefa volta para
+// a fila do hotel (o jogador recebe no jogo) e, ao concluir, entra
+// mensagem + mural na Sala. Sem SQL v3.97 aplicado, tenta a fila
+// atual (status) e o retorno em texto fica na Sala/mural.
+function responderPedidoHotel(tarefa){
+  if (!tarefa || !tarefa.hotelPedidoId) return;
+  var statusFila = tarefa.status === 'concluída' ? 'feito' : 'pendente';
+  var retorno = 'Tarefa "' + tarefa.title + '" está em: ' +
+    tarefa.status + ' (responsável: @' +
+    (tarefa.agentName || 'equipe') + ').';
+  if (tarefa.status === 'concluída') {
+    S.messages.push({ id:C.uid(), from:'system', time:Date.now(),
+      text:'✅ Hotel Aurora · pedido concluído por @' +
+        (tarefa.agentName || 'equipe') + ': ' + tarefa.title +
+        ' [hotel-agente:' + tarefa.hotelPedidoId + ']' });
+    S.board.push({ id:C.uid(), agentName:tarefa.agentName || 'Equipe',
+      title:'Pedido do Hotel Aurora concluído',
+      text:retorno + ' [hotel-agente:' + tarefa.hotelPedidoId + ']',
+      link:'', time:Date.now() });
+  }
+  var base = (S.settings.team.supabaseUrl || '').replace(/\/+$/,'');
+  var chave = S.settings.team.anonKey || '';
+  if (!base || !chave) return;
+  var headers = { 'Content-Type':'application/json', apikey:chave,
+    Authorization:'Bearer ' + chave };
+  httpReq('POST', base + '/rest/v1/rpc/hotel_responder_agente', headers,
+    JSON.stringify({ p_id:tarefa.hotelPedidoId, p_status:statusFila,
+      p_retorno:retorno })).then(function(r){
+    if (r.ok) return;
+    // SQL v3.97 ainda nao aplicado: usa a funcao que ja existe.
+    return httpReq('POST',
+      base + '/rest/v1/rpc/hotel_atualizar_fila_agente', headers,
+      JSON.stringify({ p_id:tarefa.hotelPedidoId, p_status:statusFila }));
+  }).catch(function(){});
+}
 function mostrarHotel(mostrar){
   if (mostrar && hotelPodeEntrar()) {
     var div = garantirHotel();
@@ -1917,23 +1983,386 @@ window.officeTarefas = function(){
 };
 function viewTarefas(){
   var h = header();
-  h += '<div class="sec"><h2>Tarefas da equipe</h2><span>'+S.tasks.filter(function(t){return t.status!=='concluída';}).length+' abertas</span></div>';
+  h += '<div class="sec"><h2>Quadro de tarefas (Kanban)</h2><span>'+
+    S.tasks.filter(function(t){return t.status!=='concluída';}).length+
+    ' abertas</span></div>';
+  h += '<p class="note">Arraste o cartão para outra coluna ou use os botões '+
+    '<b>◀ ▶</b> (bons para voz e poucos toques). A situação sincroniza com a '+
+    'Sala da Equipe.'+
+    (kanbanRevisaoServidor === false
+      ? ' <b>Revisão</b> por enquanto sincroniza como <b>Fazendo</b> para os '+
+        'outros aparelhos, até aplicar o SQL v3.97 no Supabase.'
+      : '')+'</p>';
   h += '<button class="btn-lime" style="width:100%" onclick="broadcastModal()">+ Nova missão para a equipe</button>';
   h += '<div style="height:14px"></div>';
   if (!S.tasks.length) h += '<p class="note">Nenhuma tarefa ainda. Crie uma missão e ela é dividida automaticamente conforme a função de cada agente ativo.</p>';
-  S.tasks.slice().reverse().forEach(function(t){
-    var a = agentById(t.agentId);
-    h += '<div class="task"><b>'+esc(t.title)+'</b><p>'+esc(t.desc)+'</p><div class="row">'+
-      '<span class="chip">'+(a?esc(a.name)+' · '+esc(C.roleLabel(a.role)):'sem agente')+'</span>'+
-      ['a fazer','fazendo','concluída'].map(function(st){
-        return '<button class="chip'+(t.status===st?' on':'')+'" onclick="setTaskStatus(\''+t.id+'\',\''+st+'\')">'+st+'</button>';
-      }).join('')+
-      '<button class="chip" onclick="copyTaskPrompt(\''+t.id+'\')">📋 Copiar texto pronto</button>'+
-      (a?'<button class="chip" onclick="openAgent(\''+a.id+'\')">Abrir conta</button>':'')+
-      '<button class="chip" onclick="delTask(\''+t.id+'\')">Excluir</button></div></div>';
+  h += '<div class="kanban">';
+  C.kanbanAgrupar(S.tasks).forEach(function(col){
+    h += '<section class="kanban-col" aria-label="Coluna '+esc(col.titulo)+'" '+
+      'ondragover="event.preventDefault()" '+
+      'ondrop="kanbanSoltar(event,\''+col.id+'\')">'+
+      '<h3>'+esc(col.titulo)+' <span>'+col.tarefas.length+'</span></h3>';
+    if (!col.tarefas.length)
+      h += '<p class="kanban-vazia">Nada aqui</p>';
+    col.tarefas.slice().reverse().forEach(function(t){
+      var a = agentById(t.agentId);
+      var viz = C.kanbanVizinhas(t.status);
+      h += '<article class="kanban-card" draggable="true" '+
+        'ondragstart="kanbanArrastar(event,\''+t.id+'\')">'+
+        '<b>'+esc(t.title)+'</b>'+
+        (t.desc ? '<p>'+esc(textoSemMarcas(t.desc))+'</p>' : '')+
+        '<div class="row"><span class="chip">'+
+        (a ? '@'+esc(a.name)+' · '+esc(C.roleLabel(a.role))
+           : (t.agentName ? '@'+esc(t.agentName) : 'sem agente'))+
+        '</span>'+
+        (t.hotelPedidoId ? '<span class="chip">🏨 Hotel Aurora</span>' : '')+
+        '</div><div class="row">'+
+        (viz.anterior
+          ? '<button class="chip" aria-label="Mover para a coluna anterior" '+
+            'onclick="setTaskStatus(\''+t.id+'\',\''+viz.anterior+'\')">◀ '+esc(viz.anterior)+'</button>'
+          : '')+
+        (viz.proxima
+          ? '<button class="chip on" aria-label="Mover para a próxima coluna" '+
+            'onclick="setTaskStatus(\''+t.id+'\',\''+viz.proxima+'\')">'+esc(viz.proxima)+' ▶</button>'
+          : '')+
+        '<button class="chip" onclick="copyTaskPrompt(\''+t.id+'\')">📋 Texto pronto</button>'+
+        (a ? '<button class="chip" onclick="abrirMensageiro(\''+a.id+'\')">💬 Mensagem</button>' : '')+
+        '<button class="chip" onclick="delTask(\''+t.id+'\')">Excluir</button>'+
+        '</div></article>';
+    });
+    h += '</section>';
   });
+  h += '</div>';
   return h;
 }
+var kanbanArrastandoId = null;
+function kanbanArrastar(ev, id){
+  kanbanArrastandoId = id;
+  try { ev.dataTransfer.setData('text/plain', id); } catch(e) {}
+}
+function kanbanSoltar(ev, coluna){
+  ev.preventDefault();
+  var id = kanbanArrastandoId;
+  try { id = ev.dataTransfer.getData('text/plain') || id; } catch(e) {}
+  kanbanArrastandoId = null;
+  if (id) setTaskStatus(id, coluna);
+}
+
+/* ---------- v3.97: mensageiro (conversa direta por agente) ---------- */
+function abrirMensageiro(agentId){
+  S.mensageiroCom = agentId || null; save(); go('mensageiro');
+}
+function viewMensageiro(){
+  var h = header();
+  h += '<div class="sec"><h2>💬 Mensageiro</h2><span>conversa direta com cada agente</span></div>';
+  h += '<p class="note">Mensagem direta fica guardada na Sala da Equipe e '+
+    'aparece aqui nos seus aparelhos. Agente com <b>chave de resposta '+
+    'automática</b> responde sozinho; sem chave, use o <b>texto pronto</b> '+
+    'e registre o retorno — nada de resposta fingida.</p>';
+  var aberto = S.mensageiroCom ? agentById(S.mensageiroCom) : null;
+  if (!aberto) {
+    if (!S.agents.length) h += '<p class="note">Nenhum agente ainda.</p>';
+    S.agents.forEach(function(a){
+      var conv = C.conversaDireta(S.messages, a.id);
+      var ultima = conv[conv.length - 1];
+      h += '<div class="task" style="cursor:pointer" onclick="abrirMensageiro(\''+a.id+'\')">'+
+        '<b>@'+esc(a.name)+'</b> <span class="chip">'+esc(C.roleLabel(a.role))+'</span>'+
+        '<p>'+(ultima ? esc(String(ultima.text).slice(0, 110))
+                      : 'Nenhuma conversa direta ainda. Toque para falar com ele.')+'</p>'+
+        '<div class="row"><span class="chip">'+conv.length+' mensagem(ns)</span>'+
+        (apiFor(a) || a.id === C.GEMINI_BRIDGE.id && S.settings.keys.gemini
+          ? '<span class="chip on">responde sozinho (chave no aparelho)</span>'
+          : '<span class="chip">texto pronto / retorno colado</span>')+
+        '</div></div>';
+    });
+    return h;
+  }
+  var a = aberto;
+  h += '<div class="actions"><button class="btn" onclick="abrirMensageiro(null)">‹ Todos os agentes</button></div>';
+  h += '<div class="sec"><h2>@'+esc(a.name)+'</h2><span>'+esc(C.roleLabel(a.role))+'</span></div>';
+  var conv = C.conversaDireta(S.messages, a.id);
+  if (!conv.length)
+    h += '<p class="note">Nenhuma mensagem direta ainda. Escreva abaixo.</p>';
+  conv.forEach(function(m){
+    var meu = m.from === 'owner';
+    h += '<div class="msg'+(meu ? ' owner' : '')+'"><div style="flex:1;min-width:0">'+
+      '<div class="who"><b>'+(meu ? 'Você (dono)' : esc(m.agentName || a.name))+
+      '</b><time>'+fmtTime(m.time)+'</time></div>'+
+      '<div class="bubble">'+esc(m.text)+'</div></div></div>';
+  });
+  h += '<div class="composer" style="position:static;margin-top:12px">'+
+    '<input id="diretaInput" placeholder="Mensagem direta para @'+esc(a.name)+'..." '+
+    'onkeydown="if(event.key===\'Enter\')enviarDireta()">'+
+    '<button class="send" onclick="enviarDireta()">➤</button></div>';
+  h += '<div class="actions"><button class="btn" onclick="copiarTextoDireta()">📋 Texto pronto para a conta dele</button>'+
+    '<button class="btn" onclick="retornoDiretaModal()">Registrar retorno</button>'+
+    '<button class="btn" onclick="openAgent(\''+a.id+'\')">Abrir conta</button></div>';
+  return h;
+}
+function ultimaDiretaDoDono(agentId){
+  var conv = C.conversaDireta(S.messages, agentId)
+    .filter(function(m){ return m.from === 'owner'; });
+  return conv.length ? conv[conv.length - 1].text : '';
+}
+function enviarDireta(){
+  var a = agentById(S.mensageiroCom); if (!a) return;
+  var inp = document.getElementById('diretaInput');
+  var texto = inp.value.trim(); if (!texto) return;
+  inp.value = '';
+  S.messages.push({ id:C.uid(), from:'owner', time:Date.now(),
+    text:C.marcarDireta(texto, a.id) });
+  save(); render(); syncNow(false);
+  // Resposta automatica de verdade so com chave do provedor dele.
+  var api = apiFor(a);
+  if (api) {
+    S.localActivity[a.id] = { kind:'respondendo', detail:'', since:Date.now() };
+    publishPresence(a.id, 'respondendo', 'respondendo no mensageiro');
+    callApi(a, texto, 'Conversa direta com o dono. Ele escreveu: "' +
+      texto + '"\nResponda direto para ele, em português, como ' +
+      a.name + ' (' + C.roleLabel(a.role) + ').')
+    .then(function(resp){
+      S.messages.push({ id:C.uid(), from:'agent', agentId:a.id,
+        agentName:a.name, role:a.role, time:Date.now(),
+        text:C.marcarDireta(resp, a.id) });
+      save(); if (screen === 'mensageiro') render(); syncNow(false);
+    }).catch(function(e){
+      toast('⚠️ ' + a.name + ' não respondeu sozinho: ' + e.message +
+        ' Use o texto pronto.');
+    }).then(function(){
+      delete S.localActivity[a.id];
+      publishPresence(a.id, 'ativo', 'livre');
+    });
+  } else if (a.id === C.GEMINI_BRIDGE.id) {
+    verificarPonteGemini();
+    toast(S.settings.keys.gemini
+      ? 'Mensagem levada ao Gemini pela ponte'
+      : 'Sem chave do Gemini: use o texto pronto e registre o retorno');
+  } else {
+    toast('Mensagem guardada na Sala. Sem chave, copie o texto pronto para a conta dele.');
+  }
+}
+function copiarTextoDireta(){
+  var a = agentById(S.mensageiroCom); if (!a) return;
+  var texto = ultimaDiretaDoDono(a.id) || '(escreva a mensagem primeiro)';
+  copyText(C.buildPrompt(a, texto, S.messages) +
+    '\n\nResponda na Sala da Equipe terminando a mensagem com a marca ' +
+    '[direta:' + a.id + '] para entrar na conversa direta do mensageiro.',
+    'Texto pronto de @' + a.name + ' copiado');
+}
+function retornoDiretaModal(){
+  var a = agentById(S.mensageiroCom); if (!a) return;
+  showModal('<h3>Registrar retorno de @'+esc(a.name)+'</h3>'+
+    '<div class="sub">Cole a resposta que ele deu na conta dele. Entra na conversa direta como mensagem dele.</div>'+
+    '<label>Resposta do agente</label><textarea id="direta_retorno" rows="5"></textarea>'+
+    '<div class="rowbtns"><button class="btn-ghost" style="flex:1" onclick="closeModal()">Cancelar</button>'+
+    '<button class="btn-lime" style="flex:1" onclick="salvarRetornoDireta()">Registrar</button></div>');
+}
+function salvarRetornoDireta(){
+  var a = agentById(S.mensageiroCom); if (!a) return;
+  var texto = document.getElementById('direta_retorno').value.trim();
+  if (!texto) { toast('Cole a resposta'); return; }
+  S.messages.push({ id:C.uid(), from:'agent', agentId:a.id,
+    agentName:a.name, role:a.role, time:Date.now(),
+    text:C.marcarDireta(texto, a.id) });
+  save(); closeModal(); render(); syncNow(false);
+}
+
+/* ---------- v3.97: reunião da equipe ---------- */
+// Persistencia: tabela/funcoes do SQL v3.97 se aplicado; senao a
+// reuniao viaja na Sala existente (mensagem do sistema com marca
+// [reuniao-sync:...], escondida da conversa geral) e a ata vai ao
+// mural. Local sempre, para funcionar sem internet.
+var reunioesRpcOk = null; // null nao sei, true SQL aplicado, false nao
+function reuniaoParaMarca(r){
+  return '🤝 Reunião: ' + r.titulo + ' (' + r.estado + ') [reuniao-sync:' +
+    btoa(unescape(encodeURIComponent(JSON.stringify(r)))) + ']';
+}
+function reuniaoDaMarca(texto){
+  var m = String(texto || '').match(/\[reuniao-sync:([A-Za-z0-9+/=]+)\]/);
+  if (!m) return null;
+  try { return JSON.parse(decodeURIComponent(escape(atob(m[1])))); }
+  catch(e) { return null; }
+}
+function mesclarReuniao(r){
+  if (!r || !r.id) return false;
+  var local = S.reunioes.find(function(x){ return x.id === r.id; });
+  if (!local) { S.reunioes.push(r); return true; }
+  if ((r.atualizadoEm || 0) > (local.atualizadoEm || 0)) {
+    Object.assign(local, r); return true;
+  }
+  return false;
+}
+function sincronizarReunioesDaSala(){
+  var mudou = false;
+  S.messages.forEach(function(m){
+    var r = reuniaoDaMarca(m.text);
+    if (r && mesclarReuniao(r)) mudou = true;
+  });
+  if (mudou) save();
+  return mudou;
+}
+function sondarV397(){
+  if (kanbanRevisaoServidor !== null || previewMode ||
+      secureState.mode !== 'seguro') return Promise.resolve();
+  return sbRpc('sala_v397_estado', {}, S.settings.team.donoCredencial)
+    .then(function(estado){
+      kanbanRevisaoServidor = !!(estado && estado.revisao);
+      reunioesRpcOk = !!(estado && estado.reunioes);
+    }).catch(function(){
+      kanbanRevisaoServidor = false; reunioesRpcOk = false;
+    });
+}
+function persistirReuniao(r){
+  save();
+  var gravarMarca = function(){
+    S.messages.push({ id:C.uid(), from:'system', time:Date.now(),
+      text:reuniaoParaMarca(r) });
+    save(); syncNow(false);
+  };
+  if (secureState.mode !== 'seguro') { gravarMarca(); return; }
+  sondarV397().then(function(){
+    if (!reunioesRpcOk) { gravarMarca(); return; }
+    return sbRpc('sala_reuniao_salvar', { p_reuniao:r },
+      S.settings.team.donoCredencial)
+      .catch(function(){ reunioesRpcOk = false; gravarMarca(); });
+  });
+}
+function carregarReunioesServidor(){
+  sincronizarReunioesDaSala();
+  if (secureState.mode !== 'seguro' || previewMode) return;
+  sondarV397().then(function(){
+    if (!reunioesRpcOk) return;
+    return sbRpc('sala_reunioes_listar', {},
+      S.settings.team.donoCredencial).then(function(lista){
+      var mudou = false;
+      (lista || []).forEach(function(r){
+        if (mesclarReuniao(r.dados || r)) mudou = true;
+      });
+      if (mudou) { save(); if (screen === 'reuniao') render(); }
+    });
+  }).catch(function(){});
+}
+function viewReuniao(){
+  sincronizarReunioesDaSala();
+  var h = header();
+  h += '<div class="sec"><h2>🤝 Reunião da equipe</h2><span>'+
+    S.reunioes.filter(function(r){ return r.estado !== 'encerrada'; }).length+
+    ' aberta(s)</span></div>';
+  h += '<p class="note">Crie a reunião, chame os agentes, inicie e encerre '+
+    'com a ata: linhas <b>Decisão: ...</b> viram decisões e <b>Tarefa: '+
+    '@Nome fazer ...</b> viram tarefas no quadro, com responsável. A ata '+
+    'vai para o mural e a reunião fica guardada na Sala da Equipe'+
+    (reunioesRpcOk === false
+      ? ' (pela conversa da Sala, até aplicar o SQL v3.97).' : '.')+'</p>';
+  h += '<div class="card"><label>Título da reunião</label>'+
+    '<input id="reu_titulo" placeholder="Ex.: Planejar a página do jogo">'+
+    '<label>Pauta (o que vão decidir)</label>'+
+    '<textarea id="reu_pauta" rows="3" placeholder="Ex.: prazo, quem faz o visual, quem testa"></textarea>'+
+    '<label>Participantes</label><div class="row" style="display:flex;flex-wrap:wrap;gap:8px">'+
+    S.agents.map(function(a){
+      return '<label style="display:flex;gap:6px;align-items:center;margin:0">'+
+        '<input type="checkbox" class="reu_part" value="'+a.id+'" checked '+
+        'style="width:auto"> @'+esc(a.name)+'</label>';
+    }).join('')+'</div>'+
+    '<div class="actions"><button class="btn-lime" style="flex:1" onclick="criarReuniao()">Criar reunião</button></div></div>';
+  S.reunioes.slice().sort(function(x,y){
+      return (y.criadaEm||0)-(x.criadaEm||0); }).forEach(function(r){
+    var nomes = (r.participantes || []).map(function(id){
+      var a = agentById(id); return a ? '@'+a.name : id; }).join(', ');
+    h += '<div class="task"><b>'+esc(r.titulo)+'</b> <span class="chip">'+
+      esc(r.estado)+'</span>'+
+      (r.pauta ? '<p>Pauta: '+esc(r.pauta)+'</p>' : '')+
+      '<p>Participantes: '+esc(nomes || 'equipe')+'</p>'+
+      (r.ata ? '<p style="white-space:pre-wrap">'+esc(r.ata)+'</p>' : '')+
+      '<div class="row">'+
+      (r.estado === 'agendada'
+        ? '<button class="chip on" onclick="iniciarReuniao(\''+r.id+'\')">▶ Iniciar reunião</button>' : '')+
+      (r.estado !== 'encerrada'
+        ? '<button class="chip" onclick="encerrarReuniaoModal(\''+r.id+'\')">⏹ Encerrar com ata</button>' : '')+
+      '<button class="chip" onclick="copiarConviteReuniao(\''+r.id+'\')">📋 Chamar participantes</button>'+
+      '</div></div>';
+  });
+  if (!S.reunioes.length)
+    h += '<p class="note">Nenhuma reunião ainda. Crie a primeira acima.</p>';
+  return h;
+}
+function criarReuniao(){
+  var titulo = document.getElementById('reu_titulo').value.trim();
+  if (!titulo) { toast('Dê um título à reunião'); return; }
+  var participantes = Array.prototype.map.call(
+    document.querySelectorAll('.reu_part:checked'),
+    function(el){ return el.value; });
+  var r = C.novaReuniao({ titulo:titulo,
+    pauta:document.getElementById('reu_pauta').value.trim(),
+    participantes:participantes }, S.agents);
+  S.reunioes.push(r);
+  S.messages.push({ id:C.uid(), from:'system', time:Date.now(),
+    text:'🤝 Reunião criada: ' + r.titulo + ' (agendada). Participantes: ' +
+      participantes.map(function(id){
+        var a = agentById(id); return a ? '@'+a.name : id; }).join(', ') +
+      (r.pauta ? '. Pauta: ' + r.pauta : '') });
+  persistirReuniao(r);
+  render(); syncNow(false);
+  toast('Reunião criada 🤝');
+}
+function iniciarReuniao(id){
+  var r = S.reunioes.find(function(x){ return x.id === id; });
+  var res = C.reuniaoTransicao(r, 'iniciar');
+  if (!res.ok) { toast(res.erro); return; }
+  S.messages.push({ id:C.uid(), from:'system', time:Date.now(),
+    text:'🤝 Reunião começou: ' + r.titulo + '. Pauta: ' +
+      (r.pauta || 'sem pauta escrita') +
+      '. Participantes, falem na conversa chamando pelo @nome.' });
+  persistirReuniao(r);
+  render(); syncNow(false);
+}
+function encerrarReuniaoModal(id){
+  var r = S.reunioes.find(function(x){ return x.id === id; });
+  if (!r) return;
+  showModal('<h3>⏹ Encerrar: '+esc(r.titulo)+'</h3>'+
+    '<div class="sub">Escreva uma linha por item. <b>Decisão: ...</b> vira '+
+    'decisão da ata. <b>Tarefa: @Nome fazer ...</b> vira tarefa no quadro '+
+    'para esse agente. O resto entra como nota da ata.</div>'+
+    '<label>Ata / decisões / tarefas</label>'+
+    '<textarea id="reu_ata" rows="7" placeholder="Decisão: lançar na sexta&#10;Tarefa: @Programador ligar o botão de baixar&#10;Tarefa: @Revisor testar no celular"></textarea>'+
+    '<div class="rowbtns"><button class="btn-ghost" style="flex:1" onclick="closeModal()">Cancelar</button>'+
+    '<button class="btn-lime" style="flex:1" onclick="encerrarReuniao(\''+r.id+'\')">Encerrar e gerar ata</button></div>');
+}
+function encerrarReuniao(id){
+  var r = S.reunioes.find(function(x){ return x.id === id; });
+  if (!r) return;
+  var texto = document.getElementById('reu_ata').value;
+  var res = C.reuniaoTransicao(r, 'encerrar');
+  if (!res.ok) { toast(res.erro); return; }
+  var ata = C.ataDaReuniao(r, texto, S.agents);
+  r.ata = ata.ata; r.decisoes = ata.decisoes; r.atualizadoEm = Date.now();
+  ata.tarefas.forEach(function(t){
+    S.tasks.push({ id:C.uid(), title:t.titulo,
+      desc:'Tarefa gerada na reunião "' + r.titulo + '".',
+      agentId:t.agentId, agentName:t.agentName, status:'a fazer',
+      mission:t.titulo, created:Date.now(), updatedAt:Date.now() });
+  });
+  S.messages.push({ id:C.uid(), from:'system', time:Date.now(),
+    text:ata.ata });
+  S.board.push({ id:C.uid(), agentName:'Reunião da equipe',
+    title:'Ata: ' + r.titulo, text:ata.ata, link:'', time:Date.now() });
+  persistirReuniao(r);
+  closeModal(); render(); syncNow(false);
+  toast('Reunião encerrada: ata no mural e ' + ata.tarefas.length +
+    ' tarefa(s) no quadro 🤝');
+}
+function copiarConviteReuniao(id){
+  var r = S.reunioes.find(function(x){ return x.id === id; });
+  if (!r) return;
+  var nomes = (r.participantes || []).map(function(pid){
+    var a = agentById(pid); return a ? '@'+a.name : pid; }).join(', ');
+  copyText('🤝 Reunião da equipe: ' + r.titulo + ' (' + r.estado + ')\n' +
+    'Participantes: ' + nomes + '\nPauta: ' + (r.pauta || '-') +
+    '\nEntrem na Sala da Equipe, leiam a conversa e respondam chamando ' +
+    'pelo @nome. Decisões e tarefas saem na ata ao encerrar.',
+    'Chamado da reunião copiado — cole para os participantes');
+}
+
 function viewMural(){
   var h = header();
   h += '<div class="sec"><h2>Mural da equipe</h2><span>'+(S.board.length===1?'1 resultado':S.board.length+' resultados')+'</span></div>';
@@ -2047,14 +2476,14 @@ function filtrarAjustes(termo){
 }
 function viewAjustes(){
   var k = S.settings.keys, md = S.settings.models, tm = S.settings.team;
-  var versaoApp = '3.96';
+  var versaoApp = '3.97';
   try { if (window.Android && Android.versaoOta) versaoApp = Android.versaoOta() || versaoApp; } catch(e) {}
   var h = header();
   h += '<div class="sec"><h2>⚙️ Ajustes</h2><span>organizado por categoria</span></div>';
   h += '<div class="ajustes-busca"><span>🔍</span><input id="buscaAjustes" placeholder="Pesquisar nos ajustes" oninput="filtrarAjustes(this.value)"></div>';
   h += '<div class="ajustes-atalhos">'+
     [['conta','👤 Conta e sala'],['gemini','✦ Ponte do Gemini'],['projetos','🐙 Projetos e GitHub'],['convidados','👥 Convidados'],['notificacoes','🔔 Notificações'],
-     ['atualizacao','🔄 Atualização'],['mundo','🏢 Mundo'],['aparencia','🎨 Aparência'],
+     ['atualizacao','🔄 Atualização'],['mundo','🏢 Mundo'],['hotel','🏨 Hotel Aurora'],['aparencia','🎨 Aparência'],
      ['dados','🛡️ Dados e segurança'],['sobre','ℹ️ Sobre']].map(function(a){
        return '<button onclick="abrirCategoriaAjustes(\''+a[0]+'\')">'+a[1]+'</button>'; }).join('')+'</div>';
   h += '<p class="note" id="ajustesSemResultado" style="display:none">Nenhuma categoria encontrada. Tente outra palavra, como “convidados”, “notificações” ou “cópia”.</p>';
@@ -2106,6 +2535,19 @@ function viewAjustes(){
        '<button class="btn" onclick="go(\'chat\')">💬 Conversa da equipe</button></div>';
   h += categoriaAjustes('mundo','🏢','Mundo e joguinho','Escritório, cinema, cômodos e personagens','mundo joguinho escritorio cinema comodos objetos boneco personagens',mundo,false);
 
+  var hotelRec = '<p class="note">Sua conta do <b>Hotel Aurora</b> (salas, inventário, carteira) pode voltar em <b>outro aparelho</b> com um <b>código de recuperação</b>: '+
+    'gere aqui, guarde o código (ele aparece <b>uma vez só</b>) e digite no outro aparelho. O servidor guarda só o <b>resumo</b> do código, nunca o código nem senha em texto. '+
+    'Gerar um código novo <b>cancela o antigo</b>; restaurar consome o código (gere outro depois). '+
+    'Se o SQL v3.97 ainda não foi aplicado no Supabase, o aplicativo avisa e não guarda código nenhum.</p>'+
+    '<div class="actions"><button class="btn-lime" style="flex:1" onclick="hotelRecuperacao(\'gerar\')">🔑 Gerar código de recuperação</button></div>'+
+    '<div class="actions"><button class="btn" style="flex:1" onclick="hotelRecuperacao(\'estado\')">Ver se tenho código ativo</button>'+
+    '<button class="btn" style="flex:1" onclick="hotelRecuperacao(\'revogar\')">Revogar código</button></div>'+
+    '<label>Restaurar conta neste aparelho (digite o código guardado)</label>'+
+    '<input id="hotel_codigo_rec" placeholder="AURORA-XXXX-XXXX-XXXX" autocomplete="off" style="text-transform:uppercase">'+
+    '<div class="actions"><button class="btn" style="flex:1" onclick="hotelRecuperacao(\'restaurar\')">♻️ Restaurar minha conta do hotel</button></div>'+
+    '<p class="note">Restaurar troca a conta deste aparelho pela conta guardada e recarrega o joguinho. Faça isso no aparelho novo, não no que já tem sua conta.</p>';
+  h += categoriaAjustes('hotel','🏨','Hotel Aurora: conta e recuperação','Código para restaurar a conta em outro aparelho','hotel aurora conta recuperacao codigo restaurar outro aparelho joguinho',hotelRec,false);
+
   var aparencia = '<p class="note">Visual <b>verde profissional</b> do Agentes Superior PRO. A cor de cada funcionário pode ser trocada no perfil dele, em Contas.</p>';
   aparencia += '<div class="actions"><button class="btn" onclick="go(\'contas\')">🎨 Cores dos agentes</button>'+
        '<button class="btn" onclick="go(\'grade\')">▦ Grade de contas</button></div>';
@@ -2113,12 +2555,20 @@ function viewAjustes(){
 
   var dados = salaSeguraHtml();
   dados += '<div class="sec"><h2>Chaves de resposta automática (opcional)</h2></div>';
-  dados += '<p class="note">Com essa chave (a chamada de API), os agentes daquela plataforma <b>respondem sozinhos e de verdade</b> na conversa geral, um depois do outro. '+
-    'A chave fica <b>só neste aparelho</b> e vai direto para o serviço oficial da plataforma. Contas Muse não têm essa chave para conta comum: '+
-    'elas trabalham pelo <b>Copiar texto pronto</b> e pelo <b>Abrir conta</b>.</p>';
-  [['gemini','Gemini'],['openai','ChatGPT'],['anthropic','Claude']].forEach(function(pair){
-    dados += '<label>Chave do '+pair[1]+'</label><input type="password" id="key_'+pair[0]+'" value="'+esc(k[pair[0]])+'" placeholder="cole sua chave (fica só no aparelho)">'+
-         '<label>Nome do modelo do '+pair[1]+' (copie igual ao do serviço)</label><input id="model_'+pair[0]+'" value="'+esc(md[pair[0]])+'" placeholder="'+DEFAULT_MODELS[pair[0]]+'">';
+  dados += '<p class="note">Com essa chave (a chamada de API), os agentes daquela plataforma <b>respondem sozinhos e de verdade</b> na conversa geral e no mensageiro. '+
+    'A chave fica <b>só neste aparelho</b>: ela <b>nunca</b> vai para o servidor da sala, nunca entra na conversa, no mural nem em registro (log) — a chamada vai direto deste aparelho para o serviço oficial. '+
+    'Contas Muse e ChatGPT comuns, sem chave, trabalham pelo <b>Copiar texto pronto</b> e pelo <b>Abrir conta</b>. '+
+    'No site, o navegador pode bloquear a chamada direta de algum provedor (segurança entre sites): aí o aplicativo avisa e o texto pronto continua valendo, sem fingir resposta.</p>';
+  [['gemini','Gemini (Google)','Google AI Studio'],
+   ['openai','ChatGPT (OpenAI)','platform.openai.com'],
+   ['anthropic','Claude (Anthropic)','console.anthropic.com']].forEach(function(pair){
+    dados += '<label>Chave do '+pair[1]+' (pegue em '+pair[2]+'; fica só no aparelho)</label>'+
+         '<input type="password" id="key_'+pair[0]+'" value="'+esc(k[pair[0]])+'" placeholder="cole sua chave (fica só no aparelho)" autocomplete="off">'+
+         '<label>Nome do modelo do '+pair[1]+' (copie igual ao do serviço)</label>'+
+         '<input id="model_'+pair[0]+'" value="'+esc(md[pair[0]])+'" placeholder="'+DEFAULT_MODELS[pair[0]]+'">'+
+         '<div class="actions"><button class="btn" onclick="testarProvedor(\''+pair[0]+'\')">🧪 Testar chave do '+pair[1]+'</button></div>'+
+         (S.settings.testeProvedor && S.settings.testeProvedor[pair[0]]
+           ? '<p class="note">'+esc(S.settings.testeProvedor[pair[0]])+'</p>' : '');
   });
   dados += '<div style="height:14px"></div><button class="btn-lime" style="width:100%" onclick="saveKeys()">Salvar chaves e modelos</button>';
   dados += '<div class="sec"><h2>Cópia de segurança</h2></div>';
@@ -2137,7 +2587,7 @@ function viewAjustes(){
 
 /* ---------- render / navegação ---------- */
 function render(){
-  var views = { contas:viewContas, chat:viewChat, escritorio:viewEscritorio, tarefas:viewTarefas, mural:viewMural, grade:viewGrade, ajustes:viewAjustes, convidado:viewConvidado };
+  var views = { contas:viewContas, chat:viewChat, escritorio:viewEscritorio, tarefas:viewTarefas, mural:viewMural, grade:viewGrade, ajustes:viewAjustes, convidado:viewConvidado, mensageiro:viewMensageiro, reuniao:viewReuniao };
   if (guestSession && !previewMode && screen !== 'convidado' && screen !== 'escritorio') screen = 'convidado';
   // Na conversa, atualizar a tela não pode apagar o que o dono está escrevendo
   // nem puxar a conversa para o fim se ele estiver lendo mensagens antigas.
@@ -2198,6 +2648,8 @@ function go(s){
     }
   } catch(e) {}
   render();
+  if (s === 'reuniao') carregarReunioesServidor();
+  if (s === 'tarefas') sondarV397().then(function(){ if (screen === 'tarefas') render(); });
   if (s === 'convidado') guestSync();
   if (s==='chat' || s==='escritorio') {
     publishPresence('dono','ativo', s==='chat' ? 'vendo a conversa' : 'vendo o escritório');
@@ -2403,7 +2855,11 @@ function lastMission(){
   return '';
 }
 function setTaskStatus(id, st){
-  var t = S.tasks.find(function(x){return x.id===id;}); if(t){ t.status=st; t.updatedAt=Date.now(); }
+  var t = S.tasks.find(function(x){return x.id===id;});
+  if (t && t.status !== st) {
+    t.status = C.kanbanColunaDe(st); t.updatedAt = Date.now();
+    responderPedidoHotel(t);
+  }
   save(); render(); syncNow(false);
 }
 function delTask(id){ S.tasks = S.tasks.filter(function(t){return t.id!==id;}); save(); render(); }
@@ -2447,8 +2903,15 @@ function teamHeaders(extra){
   if (extra) Object.assign(h, extra);
   return h;
 }
-var TASK_STATUS_DB = { 'a fazer':'a_fazer', 'fazendo':'fazendo', 'concluída':'concluida' };
-var TASK_STATUS_APP = { 'a_fazer':'a fazer', 'fazendo':'fazendo', 'concluida':'concluída' };
+var TASK_STATUS_DB = { 'a fazer':'a_fazer', 'fazendo':'fazendo', 'revisão':'revisao', 'concluída':'concluida' };
+// null = ainda nao sei; true = SQL v3.97 aplicado (revisao vale no
+// servidor); false = revisao sincroniza como fazendo por enquanto.
+var kanbanRevisaoServidor = null;
+function statusParaBanco(st){
+  if (st === 'revisão' && kanbanRevisaoServidor === false) return 'fazendo';
+  return TASK_STATUS_DB[st] || 'a_fazer';
+}
+var TASK_STATUS_APP = { 'a_fazer':'a fazer', 'fazendo':'fazendo', 'revisao':'revisão', 'concluida':'concluída' };
 function sbGet(table, query){
   return httpReq('GET', teamBase()+'/'+table+'?team_code=eq.'+
     encodeURIComponent(S.settings.team.code)+(query||''), teamHeaders())
@@ -2691,7 +3154,9 @@ function mergeRemote(msgs, tarefas, mural, agentes, presenca){
         created:Date.parse(r.criado)||Date.now() });
       changed = true;
     } else if (remoteTime > (local.updatedAt||0) &&
-               TASK_STATUS_APP[r.status] && local.status !== TASK_STATUS_APP[r.status]) {
+               TASK_STATUS_APP[r.status] && local.status !== TASK_STATUS_APP[r.status] &&
+               !(local.status === 'revisão' && r.status === 'fazendo' &&
+                 kanbanRevisaoServidor === false)) {
       local.status = TASK_STATUS_APP[r.status]; local.updatedAt = remoteTime; changed = true;
     }
   });
@@ -2758,7 +3223,7 @@ function syncSecure(manual){
       });
       S.tasks.forEach(function(tk){
         var row = { id:tk.id, titulo:tk.title, descricao:tk.desc||'',
-          agente_id:tk.agentId||'', status:TASK_STATUS_DB[tk.status]||'a_fazer' };
+          agente_id:tk.agentId||'', status:statusParaBanco(tk.status) };
         var rem = tarefasRemotas[tk.id];
         if (!rem) {
           // Tarefa só entra se o responsável já é participante registrado.
@@ -2800,6 +3265,7 @@ function syncSecure(manual){
       return Promise.all(pushes);
     }).then(function(){
       teamStatus = { state:'conectado', when:Date.now(), msg:secureState.msg };
+      sondarV397(); sincronizarReunioesDaSala();
       verificarPonteGemini(); verificarPonteFlow(); verificarPonteCanva();
       save(); syncing = false;
       var busy = document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName);
@@ -3020,7 +3486,7 @@ if (!S.syncMap) S.syncMap = { messages:{}, board:{} };
       })));
       pushes.push(sbUpsert('equipe_tarefas', S.tasks.map(function(t){
         return { team_code:code, id:t.id, titulo:t.title, descricao:t.desc||'',
-          agente_id:t.agentId||'', status:TASK_STATUS_DB[t.status]||'a_fazer',
+          agente_id:t.agentId||'', status:statusParaBanco(t.status),
           atualizado:new Date(t.updatedAt||Date.now()).toISOString() };
       })));
       // Presença de verdade: o aplicativo só publica a do dono (e só com a
@@ -3265,12 +3731,15 @@ function callApi(a, mission, promptPronto){
   } else {
     url = 'https://api.anthropic.com/v1/messages';
     headers['x-api-key'] = key; headers['anthropic-version'] = '2023-06-01';
+    // Chamada direta do navegador/site ao servico oficial da Anthropic.
+    headers['anthropic-dangerous-direct-browser-access'] = 'true';
     body = JSON.stringify({ model:model, max_tokens:1200, system:system,
       messages:[{role:'user',content:user}] });
   }
   return httpPost(url, headers, body).then(function(r){
     var j; try { j = JSON.parse(r.text); } catch(e){ j = null; }
-    if (!r.ok || !j) throw new Error('HTTP '+r.status+' '+String(r.text).slice(0,180));
+    // Erro em portugues e SEM a chave (nunca vai para tela/log/sala).
+    if (!r.ok || !j) throw new Error(C.provedorErroPt(api, r.status, r.text, key));
     if (api==='openai') return j.choices[0].message.content;
     return j.content.map(function(c){return c.text||'';}).join('');
   });
@@ -5301,6 +5770,105 @@ function guestGithubEnviar(){
 }
 
 /* ---------- ajustes ---------- */
+function testarProvedor(provedor){
+  var campoChave = document.getElementById('key_' + provedor);
+  var campoModelo = document.getElementById('model_' + provedor);
+  if (campoChave) S.settings.keys[provedor] = campoChave.value.trim();
+  if (campoModelo) S.settings.models[provedor] =
+    campoModelo.value.trim() || DEFAULT_MODELS[provedor];
+  if (!S.settings.testeProvedor) S.settings.testeProvedor = {};
+  var nome = C.PROVEDORES_API[provedor].nome;
+  if (!S.settings.keys[provedor]) {
+    S.settings.testeProvedor[provedor] =
+      'Nenhuma chave colada ainda para o ' + nome + '.';
+    save(); render(); return;
+  }
+  S.settings.testeProvedor[provedor] = 'Testando a chave do ' + nome +
+    ' com uma chamada curta ao serviço oficial...';
+  save(); render();
+  var agenteTeste = { name:'Teste', role:'Agente',
+    platform: provedor === 'openai' ? 'chatgpt'
+      : provedor === 'anthropic' ? 'claude' : 'gemini', mission:'' };
+  callApi(agenteTeste, 'teste', 'Responda só: pronto')
+  .then(function(){
+    S.settings.testeProvedor[provedor] = '✅ Chave do ' + nome +
+      ' certa: o serviço oficial respondeu ao teste. Agentes dessa ' +
+      'plataforma respondem sozinhos na conversa e no mensageiro.';
+    save(); render(); toast('✅ Chave do ' + nome + ' certa');
+  }).catch(function(e){
+    S.settings.testeProvedor[provedor] = '⚠️ Teste do ' + nome +
+      ' não passou: ' + e.message +
+      ' Enquanto isso, o texto pronto continua funcionando.';
+    save(); render(); toast('⚠️ ' + e.message);
+  });
+}
+/* Conta do Hotel Aurora em outro aparelho (v3.97): o aplicativo pede
+   para a ponte do hotel (dentro do joguinho) gerar/restaurar/revogar
+   o codigo. O codigo aparece uma vez; o servidor guarda so o resumo. */
+var hotelRecPendente = null;
+function hotelRecuperacao(acao){
+  var codigo = '';
+  if (acao === 'restaurar') {
+    var campo = document.getElementById('hotel_codigo_rec');
+    codigo = C.normalizarCodigoRecuperacao(campo ? campo.value : '');
+    if (!codigo) {
+      toast('Código fora do formato AURORA-XXXX-XXXX-XXXX. Confira e tente de novo.');
+      return;
+    }
+    if (!confirm('Restaurar a conta do Hotel Aurora neste aparelho? ' +
+        'A conta atual deste aparelho será trocada pela guardada e o ' +
+        'código será consumido.')) return;
+  }
+  if (acao === 'revogar' &&
+      !confirm('Revogar o código de recuperação? Ele para de valer na hora.'))
+    return;
+  garantirHotel();
+  var fr = document.getElementById('hotelFrame');
+  if (!fr || !fr.contentWindow) {
+    toast('O joguinho ainda está carregando. Abra o Escritório uma vez e tente de novo.');
+    return;
+  }
+  hotelRecPendente = acao;
+  toast('Falando com o Hotel Aurora...');
+  fr.contentWindow.postMessage(
+    { tipo:'hotel-recuperacao', acao:acao, codigo:codigo }, '*');
+  setTimeout(function(){
+    if (hotelRecPendente === acao) {
+      hotelRecPendente = null;
+      toast('O joguinho não respondeu. Abra o Escritório, espere carregar e tente de novo.');
+    }
+  }, 12000);
+}
+function receberRespostaRecuperacao(d){
+  hotelRecPendente = null;
+  if (!d.ok) {
+    showModal('<h3>🏨 Hotel Aurora</h3><p class="note">⚠️ ' +
+      esc(d.erro || 'Não deu certo agora.') + '</p>' +
+      '<div class="rowbtns"><button class="btn-lime" style="flex:1" onclick="closeModal()">Entendi</button></div>');
+    return;
+  }
+  if (d.acao === 'gerar' && d.codigo) {
+    showModal('<h3>🔑 Seu código de recuperação</h3>' +
+      '<p class="note">Guarde agora: ele aparece <b>uma vez só</b> e o ' +
+      'servidor guarda só o resumo dele. Com ele você restaura sua conta ' +
+      'do Hotel Aurora em outro aparelho. Gerar outro código cancela este.</p>' +
+      '<div style="font-size:24px;font-weight:900;text-align:center;letter-spacing:1px;padding:16px;background:rgba(166,247,80,.12);border-radius:16px">' +
+      esc(d.codigo) + '</div>' +
+      '<div class="rowbtns"><button class="btn-lime" style="flex:1" onclick="copyText(\'' +
+      esc(d.codigo) + '\',\'Código copiado — guarde num lugar seguro\')">📋 Copiar código</button></div>' +
+      '<div class="rowbtns"><button class="btn-ghost" style="flex:1" onclick="closeModal()">Já guardei</button></div>');
+    return;
+  }
+  if (d.acao === 'restaurar') {
+    showModal('<h3>♻️ Conta restaurada!</h3><p class="note">Sua conta do ' +
+      'Hotel Aurora voltou neste aparelho e o joguinho foi recarregado. ' +
+      'O código usado foi consumido: gere um código novo em Ajustes → ' +
+      'Hotel Aurora para guardar.</p>' +
+      '<div class="rowbtns"><button class="btn-lime" style="flex:1" onclick="closeModal();go(\'escritorio\')">🏨 Abrir o Hotel Aurora</button></div>');
+    return;
+  }
+  toast(d.texto || 'Pronto ✅');
+}
 function saveKeys(){
   ['gemini','openai','anthropic'].forEach(function(k){
     S.settings.keys[k] = document.getElementById('key_'+k).value.trim();
@@ -5343,6 +5911,14 @@ if (previewMode) {
   ];
   S.tasks = C.subtasksForMission('criar a página para baixar o jogo', S.agents);
   S.tasks[0].status='concluída'; S.tasks[1].status='fazendo';
+  if (S.tasks[2]) S.tasks[2].status='revisão';
+  // Previa v3.97: mensageiro + reuniao com dados de exemplo rotulados.
+  S.reunioes = [{ id:'reu-previa', titulo:'Planejar a página do jogo',
+    pauta:'prazo, visual e teste no celular',
+    participantes:S.agents.slice(0,3).map(function(a){return a.id;}),
+    estado:'acontecendo', criadaEm:now-1800000, iniciadaEm:now-900000,
+    encerradaEm:null, decisoes:[], ata:'', atualizadoEm:now-900000 }];
+  if (previewMode === 'mensageiro') S.mensageiroCom = S.agents[1].id;
   S.messages = [
     {id:'p1',from:'owner',text:'Equipe, missão: criar a página para baixar o jogo, bonita e pronta para os amigos baixarem.',time:now-900000},
     {id:'p2',from:'system',text:'Missão dividida em 4 partes. Gerente, Programador, Visual, Revisor trabalha(m) pela conta (sem chave de resposta automática): copie o texto pronto, cole na conta aberta e registre o retorno aqui.',time:now-899000,mission:'criar a página para baixar o jogo',agentIds:S.agents.map(function(a){return a.id;})},
@@ -5366,6 +5942,10 @@ if (previewMode) {
   });
   S.presence[S.agents[0].id] = { agente_id:S.agents[0].id, status:'respondendo',
     atividade:'escrevendo a resposta', visto_em:new Date(now-5000).toISOString() };
+  S.messages.push(
+    {id:'dm1',from:'owner',text:'Como está a sua parte? [direta:'+S.agents[1].id+']',time:now-240000},
+    {id:'dm2',from:'agent',agentId:S.agents[1].id,agentName:S.agents[1].name,
+     role:S.agents[1].role,text:'Quase pronta, falta ligar o botão. [direta:'+S.agents[1].id+']',time:now-120000});
   if (previewMode === 'convidados' || previewMode === 'ajustes' || previewMode === 'chat') {
     S.settings.team.convidados = [
       { id:'convidado-maria', nome:'Maria', credencial:'previa',
