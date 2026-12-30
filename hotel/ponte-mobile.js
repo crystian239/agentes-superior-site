@@ -401,10 +401,358 @@
     });
   }
 
-  // Sem servidor não há eventos ao vivo; o jogo segue no modo local.
-  window.EventSource = function () {
-    this.close = function () {};
+
+  // ===== v3.95: SERVIDOR ONLINE (Supabase Realtime do dono) =====
+  // O servidor Node do @Bakeend (servidor.mjs: contas SQLite, SSE,
+  // trocas, amizades, DMs, economia validada) nao roda no GitHub
+  // Pages nem dentro do APK. O servidor online real e o Supabase
+  // que o dono ja tem: canais Realtime com presenca + broadcast
+  // ligam multiplayer, chat da sala, sussurro, avatar andando,
+  // interacoes, trocas ao vivo, pedidos de amizade e DMs entre
+  // aparelhos (APK e site na mesma sala). Jogo intacto: a ponte
+  // responde as rotas que o jogo ja chama (/chat, /presenca,
+  // /salas, /troca, /amizade, /mensagens, /interacao).
+  // Limites honestos: sem tabela nova no banco, salas de outros e
+  // economia/mercado entre jogadores nao persistem no servidor
+  // (progresso segue no aparelho); agentes @nome/Kanban do app
+  // Windows seguem fora. SQL pronto em api/hotel-servidor.sql.
+  var SB_URL = 'https://xrnasaatjalabztqsgpx.supabase.co';
+  var SB_KEY = 'sb_publishable_evCBh1_V5maHrXXGxfGbBQ_UbYByfe2';
+  var meuId = localStorage.getItem('hotel-superior-id');
+  if (!meuId) {
+    meuId = 'h-' + Math.random().toString(36).slice(2, 10) +
+      Date.now().toString(36).slice(-4);
+    try { localStorage.setItem('hotel-superior-id', meuId); } catch (e) {}
+  }
+  function meuNome() {
+    var e = estadoSalvo() || {};
+    return (e.nome && e.nome !== 'Dono') ? e.nome
+      : 'Dono-' + meuId.slice(2, 6);
+  }
+  var ws = null, wsRef = 0, wsPronto = false, filaWs = [];
+  var canais = {}; // topico -> {presenca:{}, aoEvento, aoPresenca}
+  function wsEnviar(obj) {
+    var txt = JSON.stringify(obj);
+    if (ws && ws.readyState === 1) ws.send(txt); else filaWs.push(txt);
+  }
+  function wsConectar() {
+    if (ws && ws.readyState <= 1) return;
+    try {
+      ws = new WebSocket(SB_URL.replace('https://', 'wss://') +
+        '/realtime/v1/websocket?apikey=' + SB_KEY + '&vsn=1.0.0');
+    } catch (e) { return; }
+    ws.onopen = function () {
+      wsPronto = true;
+      Object.keys(canais).forEach(function (t) { entrarCanal(t); });
+      filaWs.splice(0).forEach(function (t) { ws.send(t); });
+    };
+    ws.onmessage = function (ev) {
+      var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+      var c = canais[m.topic]; if (!c) return;
+      if (m.event === 'presence_state') {
+        c.presenca = {};
+        Object.keys(m.payload || {}).forEach(function (k) {
+          var metas = m.payload[k].metas || [];
+          if (metas.length) c.presenca[k] = metas[metas.length - 1];
+        });
+        if (c.aoPresenca) c.aoPresenca();
+      } else if (m.event === 'presence_diff') {
+        var joins = m.payload.joins || {}, leaves = m.payload.leaves || {};
+        Object.keys(joins).forEach(function (k) {
+          var metas = joins[k].metas || [];
+          if (metas.length) c.presenca[k] = metas[metas.length - 1];
+        });
+        Object.keys(leaves).forEach(function (k) { delete c.presenca[k]; });
+        if (c.aoPresenca) c.aoPresenca();
+      } else if (m.event === 'broadcast' && c.aoEvento) {
+        c.aoEvento(m.payload.event, m.payload.payload || {});
+      }
+    };
+    ws.onclose = function () {
+      wsPronto = false; ws = null;
+      setTimeout(wsConectar, 3000);
+    };
+    ws.onerror = function () { try { ws.close(); } catch (e) {} };
+  }
+  setInterval(function () {
+    if (ws && ws.readyState === 1)
+      ws.send(JSON.stringify({ topic: 'phoenix', event: 'heartbeat',
+        payload: {}, ref: String(++wsRef) }));
+  }, 25000);
+  function entrarCanal(topico) {
+    wsEnviar({ topic: topico, event: 'phx_join', ref: String(++wsRef),
+      payload: { config: { broadcast: { self: false },
+        presence: { key: meuId } } } });
+  }
+  function canal(nome, aoEvento, aoPresenca) {
+    var topico = 'realtime:' + nome;
+    if (!canais[topico]) {
+      canais[topico] = { presenca: {}, aoEvento: aoEvento,
+        aoPresenca: aoPresenca };
+      wsConectar();
+      if (wsPronto) entrarCanal(topico);
+    } else {
+      if (aoEvento) canais[topico].aoEvento = aoEvento;
+      if (aoPresenca) canais[topico].aoPresenca = aoPresenca;
+    }
+    return topico;
+  }
+  function difundir(topico, evento, dados) {
+    wsConectar();
+    wsEnviar({ topic: topico, event: 'broadcast', ref: String(++wsRef),
+      payload: { type: 'broadcast', event: evento, payload: dados } });
+  }
+  function marcarPresenca(topico, dados) {
+    wsEnviar({ topic: topico, event: 'presence', ref: String(++wsRef),
+      payload: { type: 'presence', event: 'track', payload: dados } });
+  }
+
+  var salaAtual = null, topicoSala = null, fonteChat = null;
+  var minhaChave = 'chave-' + meuId;
+  var pessoasSala = {};
+  var trocas = {}; // id -> estado (autoridade: quem iniciou)
+  var salasRedeCache = {};
+  try {
+    salasRedeCache = JSON.parse(
+      localStorage.getItem('hotel-superior-salas-rede') || '{}');
+  } catch (e) {}
+
+  function entregar(obj) {
+    if (fonteChat && fonteChat.onmessage)
+      fonteChat.onmessage({ data: JSON.stringify(obj), target: fonteChat });
+  }
+  function listaPessoas() {
+    var lista = [{ id: meuId, nome: meuNome(),
+      avatar: pessoasSala[meuId] || {} }];
+    Object.keys(pessoasSala).forEach(function (id) {
+      if (id !== meuId) lista.push(pessoasSala[id]);
+    });
+    entregar({ pessoas: lista });
+  }
+  var topicoGeral = canal('hotel-aurora-geral', function (evento, d) {
+    if (d.paraNome && d.paraNome.toLowerCase() !== meuNome().toLowerCase())
+      return;
+    if (evento === 'amizade') entregar({ amizade: d });
+    else if (evento === 'dm') entregar({ dm: d });
+    else if (evento === 'sala-salva' && d.sala && d.sala.id) {
+      salasRedeCache[d.sala.id] = d.sala;
+      try { localStorage.setItem('hotel-superior-salas-rede',
+        JSON.stringify(salasRedeCache)); } catch (e) {}
+    }
+  }, null);
+
+  function aoEventoSala(evento, d) {
+    if (d.deId === meuId) return;
+    if (evento === 'fala') {
+      if (d.para && d.para !== meuId) return;
+      entregar({ modo: d.modo || 'falar', texto: d.texto, nome: d.nome,
+        de: d.deId, para: d.para ? meuNome() : undefined,
+        x: d.x, y: d.y });
+    } else if (evento === 'avatar') entregar({ avatar: d.avatar });
+    else if (evento === 'salaEvento') entregar({ salaEvento: d.ev });
+    else if (evento === 'interacao') entregar({ interacao: d });
+    else if (evento === 'wiredSync') entregar({ wiredSync: d });
+    else if (evento === 'troca') {
+      if (d.a.id === meuId || d.b.id === meuId) {
+        trocas[d.id] = d; entregar({ troca: d });
+      }
+    } else if (evento === 'troca-acao') aplicarAcaoTroca(d, true);
+  }
+  function aoPresencaSala() {
+    var c = canais[topicoSala]; if (!c) return;
+    pessoasSala = {};
+    Object.keys(c.presenca).forEach(function (id) {
+      var p = c.presenca[id];
+      pessoasSala[id] = { id: id, nome: p.nome || id,
+        avatar: p.avatar || {} };
+    });
+    listaPessoas();
+  }
+
+  // EventSource do jogo vira entrada na sala online.
+  window.EventSource = function (url) {
+    var q = new URLSearchParams(String(url).split('?')[1] || '');
+    salaAtual = q.get('sala') || 'lobby';
+    fonteChat = this;
+    this.close = function () { if (fonteChat === this) fonteChat = null; };
     this.addEventListener = function () {};
     this.removeEventListener = function () {};
+    var avatar = { x: +q.get('x') || 0, y: +q.get('y') || 0,
+      dir: +q.get('dir') || 2, figura: q.get('figura') || '',
+      lema: q.get('lema') || '' };
+    pessoasSala[meuId] = avatar;
+    topicoSala = canal('hotel-sala-' + salaAtual, aoEventoSala,
+      aoPresencaSala);
+    var self = this;
+    setTimeout(function () {
+      if (fonteChat !== self) return;
+      entregar({ chave: minhaChave, id: meuId });
+      marcarPresenca(topicoSala,
+        { nome: meuNome(), avatar: avatar, sala: salaAtual });
+      marcarPresenca(topicoGeral,
+        { nome: meuNome(), sala: salaAtual });
+      listaPessoas();
+    }, 350);
   };
+
+  function aplicarAcaoTroca(d, remoto) {
+    var t = trocas[d.id]; if (!t) return null;
+    if (remoto && t.a.id !== meuId) return null; // autoridade: iniciador
+    var eu = t.a.id === d.deId ? t.a : t.b.id === d.deId ? t.b : null;
+    if (!eu) return null;
+    var zerar = function () {
+      t.a.aceito = t.b.aceito = t.a.confirmado = t.b.confirmado = false;
+    };
+    if (d.acao === 'cancelar') t.cancelada = true;
+    else if (d.acao === 'adicionar' && eu.itens.length < 9) {
+      eu.itens.push(d.classe); zerar();
+    } else if (d.acao === 'remover') { eu.itens.splice(d.indice, 1); zerar(); }
+    else if (d.acao === 'creditos') {
+      eu.creditos = Math.max(0, Math.floor(+d.valor || 0)); zerar();
+    } else if (d.acao === 'aceitar') { eu.aceito = !eu.aceito; eu.confirmado = false; }
+    else if (d.acao === 'confirmar') {
+      if (!t.a.aceito || !t.b.aceito) return null;
+      eu.confirmado = true;
+      if (t.a.confirmado && t.b.confirmado) t.concluida = true;
+    }
+    difundir(topicoSala, 'troca', t);
+    entregar({ troca: t });
+    if (t.concluida || t.cancelada) delete trocas[t.id];
+    return t;
+  }
+
+  var fetchPonte = window.fetch;
+  window.fetch = function (entrada, opcoes) {
+    var url = typeof entrada === 'string' ? entrada
+      : (entrada && entrada.url) || '';
+    var caminho = url.replace(/^https?:\/\/[^/]+/, '');
+    var rota = caminho.split('?')[0];
+    var metodo = ((opcoes && opcoes.method) || 'GET').toUpperCase();
+    var corpo = {};
+    try { corpo = JSON.parse((opcoes && opcoes.body) || '{}'); } catch (e) {}
+    if (rota === '/chat' && metodo === 'POST') {
+      var fala = { deId: meuId, nome: meuNome(), modo: corpo.modo,
+        texto: String(corpo.texto || '').slice(0, 500),
+        para: corpo.para, x: corpo.x, y: corpo.y };
+      if (topicoSala) difundir(topicoSala, 'fala', fala);
+      entregar({ modo: fala.modo, texto: fala.texto, nome: fala.nome,
+        de: meuId, para: corpo.para ? (pessoasSala[corpo.para] || {}).nome
+          : undefined, x: fala.x, y: fala.y });
+      return respostaJson({ ok: true });
+    }
+    if (rota === '/presenca' && metodo === 'POST') {
+      if (corpo.tipo === 'wired') {
+        if (topicoSala) difundir(topicoSala, 'wiredSync',
+          { deId: meuId, sala: salaAtual, evento: corpo.evento });
+      } else {
+        var av = Object.assign({}, corpo); delete av.chave;
+        pessoasSala[meuId] = av;
+        if (topicoSala) {
+          difundir(topicoSala, 'avatar',
+            { deId: meuId, avatar: Object.assign({ id: meuId,
+              nome: meuNome() }, av) });
+          marcarPresenca(topicoSala,
+            { nome: meuNome(), avatar: av, sala: salaAtual });
+        }
+      }
+      return respostaJson({ ok: true });
+    }
+    if (rota === '/interacao' && metodo === 'POST') {
+      if (topicoSala) difundir(topicoSala, 'interacao',
+        { deId: meuId, deNome: meuNome(), paraId: corpo.para,
+          tipo: corpo.tipo, item: corpo.item });
+      return respostaJson({ ok: true });
+    }
+    if (rota === '/troca' && metodo === 'POST') {
+      if (corpo.acao === 'iniciar') {
+        var alvo = Object.keys(pessoasSala).map(function (id) {
+          return pessoasSala[id];
+        }).find(function (p) {
+          return p.id && p.id !== meuId &&
+            (p.id === corpo.paraId || (corpo.paraNome &&
+              (p.nome || '').toLowerCase() ===
+                corpo.paraNome.toLowerCase()));
+        });
+        if (!alvo) return respostaJson(
+          { erro: 'Usuário não encontrado online.' }, 404);
+        var t = { id: 'trd-' + Date.now().toString(36) + '-' +
+            Math.random().toString(36).slice(2, 7), sala: salaAtual,
+          concluida: false, cancelada: false,
+          a: { id: meuId, nome: meuNome(), itens: [], creditos: 0,
+            aceito: false, confirmado: false },
+          b: { id: alvo.id, nome: alvo.nome, itens: [], creditos: 0,
+            aceito: false, confirmado: false } };
+        trocas[t.id] = t;
+        difundir(topicoSala, 'troca', t);
+        entregar({ troca: t });
+        return respostaJson({ id: t.id }, 201);
+      }
+      var dados = Object.assign({}, corpo, { deId: meuId });
+      if (trocas[corpo.id] && trocas[corpo.id].a.id === meuId) {
+        aplicarAcaoTroca(dados, false);
+      } else if (topicoSala) {
+        difundir(topicoSala, 'troca-acao', dados);
+      }
+      return respostaJson({ ok: true });
+    }
+    if (rota === '/amizade' && metodo === 'POST') {
+      difundir(topicoGeral, 'amizade',
+        { acao: corpo.acao, de: meuNome(), paraNome: corpo.para });
+      return respostaJson({ ok: true });
+    }
+    if (rota === '/mensagens' && metodo === 'POST') {
+      difundir(topicoGeral, 'dm',
+        { de: meuNome(), paraNome: corpo.para,
+          texto: String(corpo.texto || '').slice(0, 500),
+          hora: Date.now() });
+      return respostaJson({ ok: true });
+    }
+    if (rota === '/salas' && metodo === 'GET') {
+      var q2 = new URLSearchParams(caminho.split('?')[1] || '');
+      if (q2.get('id'))
+        return respostaJson({ sala: salasRedeCache[q2.get('id')] || null });
+      return respostaJson({ salas: Object.values(salasRedeCache) });
+    }
+    if (rota === '/salas' && metodo === 'POST') {
+      if (corpo.acao === 'movel' && topicoSala) {
+        var ev = Object.assign({}, corpo);
+        delete ev.acao; delete ev.chave;
+        ev.deId = meuId; ev.deNome = meuNome();
+        difundir(topicoSala, 'salaEvento', { deId: meuId, ev: ev });
+        return respostaJson({ ok: true });
+      }
+      if (corpo.acao === 'salvar' && corpo.sala && corpo.sala.id) {
+        salasRedeCache[corpo.sala.id] = corpo.sala;
+        try { localStorage.setItem('hotel-superior-salas-rede',
+          JSON.stringify(salasRedeCache)); } catch (e) {}
+        difundir(topicoGeral, 'sala-salva', { sala: corpo.sala });
+        return respostaJson({ ok: true, id: corpo.sala.id });
+      }
+      if (corpo.acao === 'excluir') {
+        delete salasRedeCache[corpo.salaId];
+        return respostaJson({ ok: true });
+      }
+      return respostaJson({ ok: true });
+    }
+    if (rota === '/salas-estado') {
+      var lotacao = {};
+      var geral = canais[topicoGeral];
+      if (geral) Object.keys(geral.presenca).forEach(function (id) {
+        var s = geral.presenca[id].sala;
+        if (s) lotacao[s] = (lotacao[s] || 0) + 1;
+      });
+      return respostaJson({ lotacao: lotacao });
+    }
+    if (rota === '/economia' || rota === '/eventos' ||
+        rota === '/moderacao' || rota === '/agente' ||
+        rota === '/construir' || rota === '/wired-var' ||
+        rota === '/salas-acesso') {
+      // Sem tabela/servidor Node: recusa honesta, jogo segue local.
+      return Promise.reject(new TypeError(
+        'Recurso do servidor Node ainda nao ligado'));
+    }
+    return fetchPonte(entrada, opcoes);
+  };
+  wsConectar();
+
 })();
