@@ -82,6 +82,89 @@
     var pct = mine.length ? Math.round(done/mine.length*100) : 0;
     return { total: mine.length, open: open, done: done, pct: pct };
   }
+  /* ===== v4.00: agentes sao somente IAs cadastradas pelo dono =====
+     Exemplo inicial e perfil criado automaticamente pela ponte nao
+     viram boneco/reuniao/liberdade/fila/mensageiro. Participante ativo
+     da Sala entra com nome/funcao registrados; Muse Principal so
+     aparece se estiver cadastrado localmente ou ativo na Sala. */
+  var VISUAIS_AGENTE = {
+    sexos:['menino','menina'],
+    cabelos:['curto-castanho','cacheado-castanho','preto-longo',
+      'loiro-curto','vermelho-longo','branco-curto','preto-curto']
+  };
+  function agenteCadastrado(a){
+    return !!(a && a.id && a.name && !a.example &&
+      a.cadastrado !== false && a.origem !== 'exemplo' &&
+      a.origem !== 'ponte-automatica');
+  }
+  function agentesCadastrados(agents){
+    return (agents || []).filter(agenteCadastrado);
+  }
+  function corFiguraAgente(cor){
+    var mapa = { '#A6F750':84, '#4CC9F0':82, '#F72585':76,
+      '#FFB703':93, '#B388FF':72, '#FF8A65':75, '#4ADE80':84,
+      '#F472B6':72 };
+    if (mapa[cor]) return mapa[cor];
+    var hex = String(cor || '').replace('#','');
+    if (!/^[0-9a-f]{6}$/i.test(hex)) return 84;
+    var r=parseInt(hex.slice(0,2),16), g=parseInt(hex.slice(2,4),16),
+      b=parseInt(hex.slice(4,6),16);
+    if (g >= r && g >= b) return 84;
+    if (b >= r && b >= g) return r > 120 ? 72 : 82;
+    return g > 150 ? 93 : 75;
+  }
+  function figuraAgenteCadastrado(a){
+    a = a || {};
+    if (a.figuraHotel && /^[a-z]{2}-\d+-\d+(\.[a-z]{2}-\d+-\d+)*$/i
+        .test(a.figuraHotel)) return a.figuraHotel;
+    var menina = a.sexo === 'menina';
+    var cabelos = {
+      'curto-castanho': menina ? 'hr-515-45' : 'hr-893-45',
+      'cacheado-castanho':'hr-893-45',
+      'preto-longo':'hr-515-61', 'loiro-curto':'hr-100-35',
+      'vermelho-longo':'hr-520-48', 'branco-curto':'hr-110-49',
+      'preto-curto': menina ? 'hr-515-61' : 'hr-130-61'
+    };
+    var cabelo = cabelos[a.cabelo] ||
+      (menina ? 'hr-515-61' : 'hr-893-45');
+    var cor = corFiguraAgente(a.color);
+    return (menina ? 'hd-600-10.' : 'hd-180-10.') + cabelo + '.' +
+      (menina ? 'ch-630-' : 'ch-255-') + cor + '.' +
+      (menina ? 'lg-710-110.sh-735-62' : 'lg-280-110.sh-305-62');
+  }
+  function agentesParaHotel(agents, participantes){
+    var porId = {}, saida = [];
+    agentesCadastrados(agents).forEach(function(a){
+      if (a.status === 'pausado') return;
+      var item = { id:String(a.id), nome:String(a.name),
+        funcao:roleLabel(a.role), cor:a.color || '#2e9e4f',
+        sexo:a.sexo === 'menina' ? 'menina' : 'menino',
+        cabelo:a.cabelo || '', figura:figuraAgenteCadastrado(a),
+        plataforma:a.platform || '', origem:'cadastro' };
+      porId[item.id] = item; saida.push(item);
+    });
+    (participantes || []).forEach(function(p){
+      if (!p || !p.agente_id || p.agente_id === 'dono' ||
+          p.ativa === false || p.papel === 'convidado' ||
+          p.papel === 'dono') return;
+      var id = String(p.agente_id);
+      if (porId[id]) return;
+      var local = (agents || []).find(function(a){
+        return a && String(a.id) === id; });
+      // Participante da Sala e cadastro real; visual local, se houver,
+      // continua valendo mesmo quando o perfil local era da ponte.
+      var base = local || { id:id, name:p.nome, role:p.funcao,
+        color:id === 'muse-principal' ? '#A6F750' : '#4CC9F0' };
+      var item = { id:id, nome:String(p.nome || base.name || id),
+        funcao:String(p.funcao || roleLabel(base.role)),
+        cor:base.color || '#2e9e4f',
+        sexo:base.sexo === 'menina' ? 'menina' : 'menino',
+        cabelo:base.cabelo || '', figura:figuraAgenteCadastrado(base),
+        plataforma:base.platform || '', origem:'sala' };
+      porId[id] = item; saida.push(item);
+    });
+    return saida;
+  }
   function seedAgents(){
     var base = [
       { name:'Gerente',     role:'Gerente',     color:'#A6F750', mission:'Coordenar a equipe, dividir as missões e conferir se tudo foi entregue.' },
@@ -1042,8 +1125,8 @@
   // responsavel e situacao. Responsavel: @nome manda; senao o tipo do
   // jogo (muse = Muse Principal/Gerente); sem agente certo, Gerente.
   function responsavelHotel(tipo, texto, agents){
-    var lista = (agents || []).filter(function(a){
-      return a && a.status !== 'pausado'; });
+    var lista = agentesCadastrados(agents).filter(function(a){
+      return a.status !== 'pausado'; });
     var mencao = agentePorMencao(texto, lista) ||
                  agentePorMencao('@' + String(tipo || '').replace(/^@/, ''),
                    lista);
@@ -1064,9 +1147,9 @@
     pedido = pedido || {};
     var texto = String(pedido.texto || '').slice(0, 1000).trim();
     var resp = responsavelHotel(pedido.tipo, texto, agents);
-    var mencao = agentePorMencao(texto, agents || []);
+    var mencao = agentePorMencao(texto, agentesCadastrados(agents));
     var pedidoLimpo = mencao && mencao.textoLimpo ? mencao.textoLimpo : texto;
-    var nomeResp = resp ? resp.name : 'Gerente';
+    var nomeResp = resp ? resp.name : 'sem agente cadastrado';
     var deNome = String(pedido.deNome || 'jogador').slice(0, 40);
     return {
       responsavelId: resp ? resp.id : '',
@@ -1370,7 +1453,7 @@
   function novaReuniao(dados, agents){
     dados = dados || {};
     var participantes = (dados.participantes || []).filter(function(id){
-      return (agents || []).some(function(a){ return a.id === id; });
+      return agentesCadastrados(agents).some(function(a){ return a.id === id; });
     });
     return { id: dados.id || uid(),
       titulo: String(dados.titulo || 'Reunião da equipe').slice(0, 120),
@@ -1404,7 +1487,7 @@
       var mt = l.match(/^(tarefa|a[cç][aã]o)\s*:\s*(.+)$/i);
       if (md) decisoes.push(md[2].trim());
       else if (mt) {
-        var mencao = agentePorMencao(mt[2], agents || []);
+        var mencao = agentePorMencao(mt[2], agentesCadastrados(agents));
         var resp = mencao ? mencao.agente
           : responsavelHotel('', '', agents || []);
         tarefas.push({ titulo:(mencao && mencao.textoLimpo
@@ -1773,7 +1856,7 @@
     var nomes = (d.participantes || []).map(function(n){
       return textoHotelLimpo(n, 40); }).filter(Boolean).slice(0, 12);
     var ids = nomes.map(function(nome){
-      var a = (agents || []).find(function(x){
+      var a = agentesCadastrados(agents).find(function(x){
         return nomeNormalizado(x.name) === nomeNormalizado(nome); });
       return a ? a.id : null;
     }).filter(Boolean);
@@ -1848,7 +1931,9 @@
     removerAgente:removerAgente,
     contagemPlataformas:contagemPlataformas, plataformaParaAbrir:plataformaParaAbrir,
     slotTaken:slotTaken, freeSlot:freeSlot, subtasksForMission:subtasksForMission,
-    buildPrompt:buildPrompt, contextText:contextText, workload:workload, seedAgents:seedAgents,
+    buildPrompt:buildPrompt, contextText:contextText, workload:workload, seedAgents:seedAgents, VISUAIS_AGENTE:VISUAIS_AGENTE,
+    agenteCadastrado:agenteCadastrado, agentesCadastrados:agentesCadastrados,
+    figuraAgenteCadastrado:figuraAgenteCadastrado, agentesParaHotel:agentesParaHotel,
     genTeamCode:genTeamCode, genCredential:genCredential,
     papelForRole:papelForRole, buildBadge:buildBadge,
     PRESENCE_FRESH_MS:PRESENCE_FRESH_MS,

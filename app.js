@@ -139,7 +139,8 @@ function garantirAgenteGemini(){
     g = { id:C.GEMINI_BRIDGE.id, name:C.GEMINI_BRIDGE.name, platform:'gemini',
       slot:C.freeSlot(S.agents,'gemini') || 1, role:C.GEMINI_BRIDGE.role,
       mission:'Pesquisar referências, comparar opções e apoiar a equipe, respondendo ao Gerente de forma objetiva.',
-      color:'#4CC9F0', status:'ativo', example:false, lastActive:null, created:Date.now() };
+      color:'#4CC9F0', status:'ativo', example:false, cadastrado:false,
+      origem:'ponte-automatica', lastActive:null, created:Date.now() };
     S.agents.push(g);
   } else {
     // Nao forca plataforma/espaco: se o dono moveu esse agente, ele
@@ -311,6 +312,23 @@ function save(){
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){
   return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
 function agentById(id){ return S.agents.find(function(a){return a.id===id;}); }
+function agentesCadastrados(){ return C.agentesCadastrados(S.agents); }
+function agenteCadastradoPorId(id){
+  var a = agentById(id);
+  if (C.agenteCadastrado(a)) return a;
+  var p = (S.settings.team.participantes || []).find(function(x){
+    return x && x.agente_id === id && x.ativa !== false &&
+      x.papel !== 'convidado' && x.papel !== 'dono'; });
+  return p ? (a || { id:id, name:p.nome, role:p.funcao, cadastrado:true,
+    origem:'sala', status:'ativo' }) : null;
+}
+function enviarCadastroAgentesHotel(){
+  var fr = document.getElementById('hotelFrame');
+  if (!fr || !fr.contentWindow) return;
+  fr.contentWindow.postMessage({ tipo:'hotel-agentes-cadastro',
+    agentes:C.agentesParaHotel(S.agents,
+      S.settings.team.participantes || []) }, '*');
+}
 function fmtTime(t){ var d=new Date(t); return ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2); }
 function fmtWhen(t){ if(!t) return 'nunca aberto';
   var d=new Date(t), hoje=new Date();
@@ -920,6 +938,11 @@ function garantirHotel(){
     'width:44px;height:44px;border-radius:50%;border:1px solid rgba(255,255,255,.35);' +
     'background:rgba(0,0,0,.45);color:#fff;font-size:22px;line-height:1">←</button>';
   document.body.appendChild(div);
+  var frHotel = div.querySelector('iframe');
+  if (frHotel) frHotel.addEventListener('load', function(){
+    enviarCadastroAgentesHotel();
+    setTimeout(enviarCadastroAgentesHotel, 800);
+  });
   hotelRecipiente = div;
   return div;
 }
@@ -940,6 +963,12 @@ window.addEventListener('message', function(ev){
     // @nome pela ponte) entra na Sala da Equipe como TAREFA com
     // responsavel e situacao, mensagem na conversa e item no mural.
     // A ponte do hotel nunca ve o codigo da equipe nem credencial.
+    if (d.tipo === 'hotel-agentes-cadastro-pedir') {
+      enviarCadastroAgentesHotel(); return;
+    }
+    if (d.tipo === 'hotel-agentes-cadastrar') {
+      go('contas'); agentModal(null); return;
+    }
     if (d.tipo === 'hotel-agente-pedido' && d.pedido) {
       receberPedidoHotel(d.pedido);
       return;
@@ -985,9 +1014,9 @@ function hotelEventoNovo(id){
 }
 function receberReuniaoQuartoHotel(d){
   if (!hotelEventoNovo(d && d.id)) return;
-  var conv = C.reuniaoQuartoHotelParaSala(d, S.agents);
+  var conv = C.reuniaoQuartoHotelParaSala(d, agentesCadastrados());
   var r = C.novaReuniao({ titulo:conv.titulo, pauta:conv.pauta,
-    participantes:conv.participantesIds }, S.agents);
+    participantes:conv.participantesIds }, agentesCadastrados());
   r.origemHotel = true; r.quartoHotel = conv.quarto;
   S.reunioes.push(r);
   S.messages.push({ id:C.uid(), from:'system', time:Date.now(),
@@ -997,7 +1026,7 @@ function receberReuniaoQuartoHotel(d){
     time:Date.now() });
   // Linhas "Tarefa: @Nome ..." da ata viram tarefas de verdade.
   if (conv.ataTexto) {
-    var ata = C.ataDaReuniao(r, conv.ataTexto, S.agents);
+    var ata = C.ataDaReuniao(r, conv.ataTexto, agentesCadastrados());
     ata.tarefas.forEach(function(t){
       S.tasks.push({ id:C.uid(), title:t.titulo,
         desc:'Tarefa da reunião do Hotel Aurora "' + conv.titulo + '".',
@@ -1015,7 +1044,7 @@ function receberReuniaoQuartoHotel(d){
 }
 function receberAcaoAgenteHotel(d){
   if (!hotelEventoNovo(d && d.id)) return;
-  var conv = C.acaoAgenteHotelParaSala(d, S.agents);
+  var conv = C.acaoAgenteHotelParaSala(d, agentesCadastrados());
   S.tasks.push({ id:C.uid(), title:conv.titulo, desc:conv.descricao,
     agentId:conv.responsavelId, agentName:conv.responsavelNome,
     status:'a fazer', mission:conv.titulo,
@@ -1041,9 +1070,10 @@ function receberPedidoHotel(ped){
   // @nome que nao e agente da equipe e so conversa no hotel: nao
   // vira tarefa para o Gerente por engano.
   if (String(ped.tipo || '').charAt(0) === '@' &&
-      !C.agentePorMencao(String(ped.texto || ''), S.agents) &&
-      !C.agentePorMencao(String(ped.tipo || ''), S.agents)) return;
-  var conv = C.pedidoHotelParaSala(ped, S.agents);
+      !C.agentePorMencao(String(ped.texto || ''), agentesCadastrados()) &&
+      !C.agentePorMencao(String(ped.tipo || ''), agentesCadastrados())) return;
+  var conv = C.pedidoHotelParaSala(ped, agentesCadastrados());
+  if (!conv.responsavelId) { toast('Nenhuma IA cadastrada ainda: cadastre uma IA para receber pedidos do Hotel Aurora.'); return; }
   S.tasks.push({ id:C.uid(), title:conv.titulo, desc:conv.descricao,
     agentId:conv.responsavelId, agentName:conv.responsavelNome,
     status:conv.status, mission:String(ped.texto || ''),
@@ -1099,6 +1129,7 @@ function mostrarHotel(mostrar){
     var div = garantirHotel();
     if (div.style.display !== 'block') {
       div.style.display = 'block';
+      enviarCadastroAgentesHotel();
       // Acorda o desenho do jogo no tamanho certo ao voltar (mesma
       // origem no arquivo local; no hotel.local o proprio jogo percebe
       // a mudanca de tamanho do recipiente).
@@ -2191,10 +2222,11 @@ function viewMensageiro(){
     'aparece aqui nos seus aparelhos. Agente com <b>chave de resposta '+
     'automática</b> responde sozinho; sem chave, use o <b>texto pronto</b> '+
     'e registre o retorno — nada de resposta fingida.</p>';
-  var aberto = S.mensageiroCom ? agentById(S.mensageiroCom) : null;
+  var cadastrados = agentesCadastrados();
+  var aberto = S.mensageiroCom ? agenteCadastradoPorId(S.mensageiroCom) : null;
   if (!aberto) {
-    if (!S.agents.length) h += '<p class="note">Nenhum agente ainda.</p>';
-    S.agents.forEach(function(a){
+    if (!cadastrados.length) h += '<p class="note">Nenhuma IA cadastrada ainda. Cadastre uma conta como agente para ela aparecer aqui e no quarto do Hotel Aurora.</p><div class="actions"><button class="btn-lime" style="flex:1" onclick="agentModal(null)">+ Cadastrar IA</button></div>';
+    cadastrados.forEach(function(a){
       var conv = C.conversaDireta(S.messages, a.id);
       var ultima = conv[conv.length - 1];
       h += '<div class="task" style="cursor:pointer" onclick="abrirMensageiro(\''+a.id+'\')">'+
@@ -2245,7 +2277,7 @@ function ultimaDiretaDoDono(agentId){
   return conv.length ? conv[conv.length - 1].text : '';
 }
 function enviarDireta(){
-  var a = agentById(S.mensageiroCom); if (!a) return;
+  var a = agenteCadastradoPorId(S.mensageiroCom); if (!a) return;
   var inp = document.getElementById('diretaInput');
   var texto = inp.value.trim(); if (!texto) return;
   inp.value = '';
@@ -2275,7 +2307,7 @@ function enviarDireta(){
   }
 }
 function copiarTextoDireta(){
-  var a = agentById(S.mensageiroCom); if (!a) return;
+  var a = agenteCadastradoPorId(S.mensageiroCom); if (!a) return;
   var texto = ultimaDiretaDoDono(a.id) || '(escreva a mensagem primeiro)';
   copyText(C.buildPrompt(a, texto, S.messages) +
     '\n\nResponda na Sala da Equipe terminando a mensagem com a marca ' +
@@ -2283,7 +2315,7 @@ function copiarTextoDireta(){
     'Texto pronto de @' + a.name + ' copiado');
 }
 function retornoDiretaModal(){
-  var a = agentById(S.mensageiroCom); if (!a) return;
+  var a = agenteCadastradoPorId(S.mensageiroCom); if (!a) return;
   showModal('<h3>Registrar retorno de @'+esc(a.name)+'</h3>'+
     '<div class="sub">Cole a resposta que ele deu na conta dele. Entra na conversa direta como mensagem dele.</div>'+
     '<label>Resposta do agente</label><textarea id="direta_retorno" rows="5"></textarea>'+
@@ -2291,7 +2323,7 @@ function retornoDiretaModal(){
     '<button class="btn-lime" style="flex:1" onclick="salvarRetornoDireta()">Registrar</button></div>');
 }
 function salvarRetornoDireta(){
-  var a = agentById(S.mensageiroCom); if (!a) return;
+  var a = agenteCadastradoPorId(S.mensageiroCom); if (!a) return;
   var texto = document.getElementById('direta_retorno').value.trim();
   if (!texto) { toast('Cole a resposta'); return; }
   S.messages.push({ id:C.uid(), from:'agent', agentId:a.id,
@@ -2392,11 +2424,11 @@ function viewReuniao(){
     '<label>Pauta (o que vão decidir)</label>'+
     '<textarea id="reu_pauta" rows="3" placeholder="Ex.: prazo, quem faz o visual, quem testa"></textarea>'+
     '<label>Participantes</label><div class="row" style="display:flex;flex-wrap:wrap;gap:8px">'+
-    S.agents.map(function(a){
+    agentesCadastrados().map(function(a){
       return '<label style="display:flex;gap:6px;align-items:center;margin:0">'+
         '<input type="checkbox" class="reu_part" value="'+a.id+'" checked '+
         'style="width:auto"> @'+esc(a.name)+'</label>';
-    }).join('')+'</div>'+
+    }).join('')+'</div>'+(agentesCadastrados().length ? '' : '<p class="note">Nenhuma IA cadastrada ainda.</p><div class="actions"><button class="btn-lime" style="flex:1" onclick="agentModal(null)">+ Cadastrar IA</button></div>')+
     '<div class="actions"><button class="btn-lime" style="flex:1" onclick="criarReuniao()">Criar reunião</button></div></div>';
   S.reunioes.slice().sort(function(x,y){
       return (y.criadaEm||0)-(x.criadaEm||0); }).forEach(function(r){
@@ -2427,7 +2459,7 @@ function criarReuniao(){
     function(el){ return el.value; });
   var r = C.novaReuniao({ titulo:titulo,
     pauta:document.getElementById('reu_pauta').value.trim(),
-    participantes:participantes }, S.agents);
+    participantes:participantes }, agentesCadastrados());
   S.reunioes.push(r);
   S.messages.push({ id:C.uid(), from:'system', time:Date.now(),
     text:'🤝 Reunião criada: ' + r.titulo + ' (agendada). Participantes: ' +
@@ -2467,7 +2499,7 @@ function encerrarReuniao(id){
   var texto = document.getElementById('reu_ata').value;
   var res = C.reuniaoTransicao(r, 'encerrar');
   if (!res.ok) { toast(res.erro); return; }
-  var ata = C.ataDaReuniao(r, texto, S.agents);
+  var ata = C.ataDaReuniao(r, texto, agentesCadastrados());
   r.ata = ata.ata; r.decisoes = ata.decisoes; r.atualizadoEm = Date.now();
   ata.tarefas.forEach(function(t){
     S.tasks.push({ id:C.uid(), title:t.titulo,
@@ -2510,8 +2542,8 @@ function viewAgentes(){
     'passa na frente, <b>Parar</b> para o trabalho atual sem pausar a fila e ' +
     '<b>Pausar/Retomar</b> segura ou libera a fila. Os <b>passos públicos</b> mostram ' +
     'o que o agente está fazendo (não é o raciocínio privado do modelo).</p>';
-  if (!S.agents.length) h += '<p class="note">Nenhum agente ainda. Adicione em Contas.</p>';
-  S.agents.forEach(function(a){
+  if (!agentesCadastrados().length) h += '<p class="note">Nenhuma IA cadastrada ainda. Cadastre uma conta como agente para liberar liberdade, fila e boneco no quarto.</p><div class="actions"><button class="btn-lime" style="flex:1" onclick="agentModal(null)">+ Cadastrar IA</button></div>';
+  agentesCadastrados().forEach(function(a){
     C.normalizarAgenteV398(a);
     var prov = provedorDoAgente(a);
     var comChave = !!apiFor(a);
@@ -2570,7 +2602,7 @@ function viewAgentes(){
   return h;
 }
 function criarTarefasObjetivo(agentId){
-  var a = agentById(agentId); if (!a) return;
+  var a = agenteCadastradoPorId(agentId); if (!a) return;
   var campo = document.getElementById('obj_' + agentId);
   var objetivo = campo ? campo.value.trim() : '';
   if (!objetivo) { toast('Escreva o objetivo primeiro'); return; }
@@ -2914,7 +2946,7 @@ function filtrarAjustes(termo){
 }
 function viewAjustes(){
   var k = S.settings.keys, md = S.settings.models, tm = S.settings.team;
-  var versaoApp = '3.99';
+  var versaoApp = '4.00';
   try { if (window.Android && Android.versaoOta) versaoApp = Android.versaoOta() || versaoApp; } catch(e) {}
   var h = header();
   h += '<div class="sec"><h2>⚙️ Ajustes</h2><span>organizado por categoria</span></div>';
@@ -3128,6 +3160,17 @@ function agentModal(id){
   h += '<label>Missão permanente</label><textarea id="f_mission" rows="3" placeholder="O que esse agente faz sempre?">'+esc(a?a.mission:'')+'</textarea>';
   h += '<label>Cor do círculo do agente</label><div class="colors">'+COLORS.map(function(c){
     return '<button style="background:'+c+'" class="'+(c===editingColor?'on':'')+'" onclick="pickColor(this,\''+c+'\')"></button>'; }).join('')+'</div>';
+  h += '<label>Visual no quarto: sexo do boneco</label><select id="f_sexo">'+
+    '<option value="menino"'+(!a||a.sexo!=='menina'?' selected':'')+'>Menino</option>'+
+    '<option value="menina"'+(a&&a.sexo==='menina'?' selected':'')+'>Menina</option></select>';
+  h += '<label>Visual no quarto: cabelo</label><select id="f_cabelo">'+
+    [['curto-castanho','Curto castanho'],['cacheado-castanho','Cacheado castanho'],
+     ['preto-longo','Preto longo'],['loiro-curto','Loiro curto'],
+     ['vermelho-longo','Vermelho longo'],['branco-curto','Branco curto'],
+     ['preto-curto','Preto curto']].map(function(o){
+      return '<option value="'+o[0]+'"'+((a?a.cabelo||'curto-castanho':'curto-castanho')===o[0]?' selected':'')+'>'+o[1]+'</option>';
+    }).join('')+'</select>';
+  h += '<p class="note">A cor do círculo acima também é a cor da roupa do boneco no Hotel Aurora. Só IA cadastrada aqui vira boneco, entra em reunião, liberdade, fila e mensageiro.</p>';
   h += '<label>Situação</label><select id="f_status"><option value="ativo"'+(!a||a.status!=='pausado'?' selected':'')+'>Ativo</option>'+
        '<option value="pausado"'+(a&&a.status==='pausado'?' selected':'')+'>Pausado</option></select>';
   h += '<label>Provedor de resposta automática deste agente</label><select id="f_provedor">'+
@@ -3176,10 +3219,13 @@ function saveAgent(){
     provedor:document.getElementById('f_provedor').value,
     modelo:document.getElementById('f_modelo').value.trim(),
     raciocinio:document.getElementById('f_raciocinio').value,
-    liberdade:document.getElementById('f_liberdade').value === 'sim' };
+    liberdade:document.getElementById('f_liberdade').value === 'sim',
+    sexo:document.getElementById('f_sexo').value,
+    cabelo:document.getElementById('f_cabelo').value,
+    cadastrado:true, origem:'cadastro' };
   if (editingId) Object.assign(agentById(editingId), data);
   else S.agents.push(Object.assign({ id:C.uid(), lastActive:null, created:Date.now() }, data));
-  S.platform = platform; save(); closeModal(); render(); toast('Agente salvo');
+  S.platform = platform; save(); enviarCadastroAgentesHotel(); closeModal(); render(); toast('Agente salvo');
 }
 /* Remover perfil (v3.72): a confirmacao e uma tela do proprio
    aplicativo, em portugues. A confirmacao do navegador (confirm)
@@ -3205,7 +3251,7 @@ function confirmarRemoverAgente(id){
   if (id === C.GEMINI_BRIDGE.id && S.settings.geminiBridge)
     S.settings.geminiBridge.ligado = false;
   permitirReduzirBackup = true;
-  save(); closeModal(); render();
+  save(); enviarCadastroAgentesHotel(); closeModal(); render();
   toast('Perfil removido: '+nome+' ✅');
   if (secureState.mode === 'seguro')
     sbRpc('sala_definir_ativa', { p_agente_id:id, p_ativa:false },
@@ -3318,7 +3364,7 @@ function dispatchMission(mission){
   // v3.98 liberdade: agente com liberdade ligada cria as proprias
   // tarefas (ate 10) a partir da missao. Com chave, a IA propoe de
   // verdade; sem chave, propostas locais rotuladas aguardando aprovacao.
-  act.filter(function(a){ return a.liberdade; }).forEach(function(a){
+  act.filter(function(a){ return a.liberdade && C.agenteCadastrado(a); }).forEach(function(a){
     criarTarefasLiberdade(a, mission, true);
   });
   verificarPonteGemini(); verificarPonteFlow(); verificarPonteCanva();
@@ -3373,6 +3419,8 @@ function sincronizarDiarioDaSala(){
 }
 // Entra na fila do agente (ou comeca ja, se livre e fila nao pausada).
 function enfileirarParaAgente(a, item){
+  if (!C.agenteCadastrado(a) && !agenteCadastradoPorId(a && a.id))
+    return { posicao:0, comecou:false, item:null, recusado:true };
   C.normalizarAgenteV398(a);
   var r = C.filaEnfileirar(a.fila, item);
   a.fila = r.fila;
@@ -3504,7 +3552,7 @@ function executarItemFila(a, item){
 // depois e descartada aqui (a chamada ja enviada pode terminar no
 // servico, mas nao entra na Sala). O proximo da fila comeca.
 function pararAgente(id, silencioso){
-  var a = agentById(id); if (!a) return;
+  var a = agenteCadastradoPorId(id); if (!a) return;
   if (!ocupadoAgente[id]) {
     if (!silencioso) toast(a.name + ' não está trabalhando agora');
     return;
@@ -3524,7 +3572,7 @@ function pararAgente(id, silencioso){
   processarFilaAgente(a);
 }
 function mandarAgoraFila(agentId, itemId){
-  var a = agentById(agentId); if (!a) return;
+  var a = agenteCadastradoPorId(agentId); if (!a) return;
   a.fila = C.filaPromover(a.fila, itemId);
   C.registrarPasso(a, 'dono mandou forçar/mandar agora um item da fila');
   save();
@@ -3534,12 +3582,12 @@ function mandarAgoraFila(agentId, itemId){
   toast('⚡ Mandado agora para @' + a.name);
 }
 function removerItemFila(agentId, itemId){
-  var a = agentById(agentId); if (!a) return;
+  var a = agenteCadastradoPorId(agentId); if (!a) return;
   a.fila = C.filaRemover(a.fila, itemId);
   save(); render(); toast('Item tirado da fila de @' + a.name);
 }
 function alternarPausaFila(agentId){
-  var a = agentById(agentId); if (!a) return;
+  var a = agenteCadastradoPorId(agentId); if (!a) return;
   a.filaPausada = !a.filaPausada;
   C.registrarPasso(a, a.filaPausada
     ? 'fila pausada pelo dono (o trabalho atual termina)'
@@ -3550,7 +3598,7 @@ function alternarPausaFila(agentId){
   if (!a.filaPausada) processarFilaAgente(a);
 }
 function alternarLiberdade(agentId){
-  var a = agentById(agentId); if (!a) return;
+  var a = agenteCadastradoPorId(agentId); if (!a) return;
   a.liberdade = !a.liberdade;
   C.registrarPasso(a, 'liberdade ' + (a.liberdade ? 'ligada' : 'desligada') +
     ' pelo dono');
@@ -3816,7 +3864,7 @@ function registerParticipants(){
   var t = S.settings.team;
   return sbRpc('sala_listar_participantes', {}, t.donoCredencial)
     .then(function(lista){
-      t.participantes = lista || [];
+      t.participantes = lista || []; enviarCadastroAgentesHotel();
       var registrados = {};
       t.participantes.forEach(function(p){ registrados[p.agente_id] = p; });
       var ids = S.agents.map(function(a){ return a.id; });
@@ -3847,7 +3895,7 @@ function registerParticipants(){
       return fila.then(function(){
         return sbRpc('sala_listar_participantes', {}, t.donoCredencial);
       }).then(function(lista2){
-        t.participantes = lista2 || [];
+        t.participantes = lista2 || []; enviarCadastroAgentesHotel();
         t.seguro.registrado = true;
         save();
       });
@@ -4083,7 +4131,7 @@ function revokeParticipant(id, ativa){
       .then(function(){
         return sbRpc('sala_listar_participantes', {}, S.settings.team.donoCredencial);
       }).then(function(lista){
-        S.settings.team.participantes = lista || [];
+        S.settings.team.participantes = lista || []; enviarCadastroAgentesHotel();
         save(); render();
         toast((ativa ? 'Credencial reativada: ' : 'Credencial revogada: ') +
               (info ? info.nome : id));
@@ -4105,7 +4153,7 @@ function rotateCredential(id){
       S.settings.team.credenciais[id] = { credencial:nova, registrada:true };
       return sbRpc('sala_listar_participantes', {}, S.settings.team.donoCredencial);
     }).then(function(lista){
-      S.settings.team.participantes = lista || [];
+      S.settings.team.participantes = lista || []; enviarCadastroAgentesHotel();
       save(); render();
       toast('Credencial nova gerada. Copie o crachá novo e cole na conta dele.');
     });

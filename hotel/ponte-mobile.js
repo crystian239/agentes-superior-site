@@ -2038,31 +2038,11 @@
   // difundidas no canal da sala (evento agentes-quarto) para outro
   // cliente aplicar igual, sem eco.
   function trocarFilhos(el, filhos){ el.innerHTML=''; (filhos||[]).forEach(function(f){ el.appendChild(f); }); }
-  var AGENTES_QUARTO = [
-    { id: 'muse', nome: 'Muse Principal', funcao: 'Gerente',
-      cor: '#2e9e4f', corFigura: 84,
-      // menino, cabelo castanho cacheado, roupa verde
-      figura: 'hd-180-10.hr-893-45.ch-255-84.lg-280-110.sh-305-62' },
-    { id: 'programador', nome: 'Programador', funcao: 'Programação',
-      cor: '#2f6fd0', corFigura: 82,
-      // menina, cabelo preto longo, roupa azul
-      figura: 'hd-600-10.hr-515-61.ch-630-82.lg-710-110.sh-735-62' },
-    { id: 'revisor', nome: 'Revisor', funcao: 'Revisão',
-      cor: '#d9a400', corFigura: 93,
-      // menino, cabelo loiro, roupa amarela
-      figura: 'hd-180-10.hr-100-35.ch-255-93.lg-280-82.sh-305-62' },
-    { id: 'testador', nome: 'Testador', funcao: 'Testes',
-      cor: '#a04fd0', corFigura: 72,
-      // menina, cabelo vermelho longo, roupa roxa/rosa
-      figura: 'hd-600-10.hr-520-48.ch-630-76.lg-710-72.sh-735-62' },
-    { id: 'visual', nome: 'Visual', funcao: 'Visual e arte',
-      cor: '#7b3fd4', corFigura: 76,
-      // menino, cabelo branco, roupa roxa
-      figura: 'hd-180-10.hr-110-49.ch-255-76.lg-280-110.sh-305-92' },
-    { id: 'gemini', nome: 'Gemini', funcao: 'Pesquisa e apoio',
-      cor: '#5b8def', corFigura: 75,
-      figura: 'hd-185-10.hr-130-42.ch-255-75.lg-280-82.sh-305-62' }
-  ];
+  // v4.00: nenhum agente fixo. Esta lista nasce vazia e so recebe
+  // as IAs cadastradas pelo dono no Agentes Superior (ou participantes
+  // ativos da Sala), com nome/funcao/visual do cadastro.
+  var AGENTES_QUARTO = [];
+  var cadastroAgentesRecebido = false;
   var MOVEIS_PRESET = [
     ['chair_plasto', 'Cadeira'], ['table_plasto_4leg', 'Mesa'],
     ['computer_flatscreen', 'Computador'], ['computer_laptop', 'Laptop'],
@@ -2082,8 +2062,6 @@
     agentesChamados = JSON.parse(localStorage.getItem(
       'hotel-agentes-chamados') || 'null') || {};
   } catch (e) { agentesChamados = {}; }
-  if (!Object.keys(agentesChamados).length)
-    AGENTES_QUARTO.forEach(function (a) { agentesChamados[a.id] = true; });
   var registroAgentes = [];
   try {
     registroAgentes = JSON.parse(localStorage.getItem(
@@ -2091,13 +2069,73 @@
   } catch (e) { registroAgentes = []; }
   var ultimoMovelAgente = null;
   var seguirAlvo = null; // {tipo:'agente'|'pessoa', id, nome}
-  var agenteEscolhido = 'muse';
+  var agenteEscolhido = null;
   var salaMotorVista = null;
   var reuniaoRodando = false;
 
   function agentePorId(id) {
     return AGENTES_QUARTO.find(function (a) { return a.id === id; }) ||
-      AGENTES_QUARTO[0];
+      null;
+  }
+  function avisarSemAgenteCadastrado() {
+    anunciarQuarto(AGENTES_QUARTO.length
+      ? 'Escolha uma IA cadastrada no painel Agentes.'
+      : 'Nenhuma IA cadastrada ainda. Toque em Agentes e cadastre uma IA para ela virar boneco no quarto.');
+  }
+  function pedirCadastroAgentes() {
+    try {
+      if (window.parent && window.parent !== window)
+        window.parent.postMessage(
+          { tipo: 'hotel-agentes-cadastro-pedir' }, '*');
+    } catch (e) {}
+  }
+  function definirAgentesCadastrados(lista) {
+    var vistos = {};
+    AGENTES_QUARTO = (Array.isArray(lista) ? lista : []).filter(
+      function (a) {
+        if (!a || !a.id || !a.nome || vistos[a.id]) return false;
+        vistos[a.id] = true; return true;
+      }).map(function (a) {
+        return { id:String(a.id), nome:String(a.nome).slice(0, 60),
+          funcao:String(a.funcao || 'Agente').slice(0, 60),
+          cor:/^#[0-9a-f]{6}$/i.test(a.cor || '') ? a.cor : '#2e9e4f',
+          sexo:a.sexo === 'menina' ? 'menina' : 'menino',
+          cabelo:String(a.cabelo || ''),
+          figura:/^[a-z]{2}-\d+-\d+(\.[a-z]{2}-\d+-\d+)*$/i
+            .test(a.figura || '') ? a.figura
+            : 'hd-180-10.hr-893-45.ch-255-84.lg-280-110.sh-305-62',
+          plataforma:String(a.plataforma || ''),
+          origem:String(a.origem || 'cadastro') };
+      });
+    cadastroAgentesRecebido = true;
+    var m = motorQuarto();
+    Object.keys(agentesPresentes).forEach(function (id) {
+      var ag = agentePorId(id), a = agentesPresentes[id];
+      if (!ag) {
+        if (m) m.avatares = m.avatares.filter(function (x) {
+          return x !== a; });
+        delete agentesPresentes[id];
+        delete agentesChamados[id];
+      } else {
+        // Trocar nome/funcao/visual no cadastro reflete no boneco.
+        a.nome = ag.nome; a.figura = ag.figura; a.lema = ag.funcao;
+        try { if (m) m.figurino.carregar(ag.figura); } catch (e) {}
+      }
+    });
+    AGENTES_QUARTO.forEach(function (ag) {
+      if (agentesChamados[ag.id] === undefined)
+        agentesChamados[ag.id] = true;
+    });
+    if (!agentePorId(agenteEscolhido))
+      agenteEscolhido = AGENTES_QUARTO.length
+        ? AGENTES_QUARTO[0].id : null;
+    guardarChamados();
+    if (m) AGENTES_QUARTO.forEach(function (ag) {
+      if (agentesChamados[ag.id] && !agentesPresentes[ag.id])
+        chamarAgente(ag.id, { silencioso: true });
+    });
+    atualizarPainelAgentes();
+    return AGENTES_QUARTO.slice();
   }
   function motorQuarto() {
     var m = window.motor;
@@ -2199,6 +2237,7 @@
   function chamarAgente(id, opts) {
     opts = opts || {};
     var ag = agentePorId(id), m = motorQuarto();
+    if (!ag) { if (!opts.remoto) avisarSemAgenteCadastrado(); return null; }
     if (!m) {
       if (!opts.remoto)
         anunciarQuarto('Entre num quarto primeiro para chamar ' +
@@ -2242,6 +2281,7 @@
   function sumirAgente(id, opts) {
     opts = opts || {};
     var ag = agentePorId(id), m = motorQuarto();
+    if (!ag) { if (!opts.remoto) avisarSemAgenteCadastrado(); return false; }
     var a = agentesPresentes[id];
     if (!a || !m || m.avatares.indexOf(a) < 0) {
       if (!opts.remoto)
@@ -2264,6 +2304,7 @@
   function andarAgente(id, destino, opts) {
     opts = opts || {};
     var ag = agentePorId(id), m = motorQuarto();
+    if (!ag) { if (!opts.remoto) avisarSemAgenteCadastrado(); return Promise.resolve(false); }
     var a = agentesPresentes[id] || chamarAgente(id,
       { remoto: opts.remoto, silencioso: true });
     if (!a || !m) return Promise.resolve(false);
@@ -2410,6 +2451,7 @@
   function construirMovel(classe, agenteId, opts) {
     opts = opts || {};
     var ag = agentePorId(agenteId || agenteEscolhido);
+    if (!ag) { if (!opts.remoto) avisarSemAgenteCadastrado(); return null; }
     var m = motorQuarto();
     if (!m) {
       if (!opts.remoto) anunciarQuarto('Entre num quarto primeiro.');
@@ -2491,6 +2533,7 @@
   function moverMovelAgente(movel, agenteId, opts) {
     opts = opts || {};
     var ag = agentePorId(agenteId || agenteEscolhido);
+    if (!ag) { if (!opts.remoto) avisarSemAgenteCadastrado(); return false; }
     var m = motorQuarto();
     if (!m || !movel) {
       if (!opts.remoto) anunciarQuarto('Nenhum móvel para mover.');
@@ -2537,6 +2580,7 @@
   function girarMovelAgente(movel, agenteId, opts) {
     opts = opts || {};
     var ag = agentePorId(agenteId || agenteEscolhido);
+    if (!ag) { if (!opts.remoto) avisarSemAgenteCadastrado(); return false; }
     var m = motorQuarto();
     if (!m || !movel) {
       if (!opts.remoto) anunciarQuarto('Nenhum móvel para girar.');
@@ -2588,6 +2632,7 @@
   function guardarMovelAgente(movel, agenteId, opts) {
     opts = opts || {};
     var ag = agentePorId(agenteId || agenteEscolhido);
+    if (!ag) { if (!opts.remoto) avisarSemAgenteCadastrado(); return false; }
     var m = motorQuarto();
     if (!m || !movel) {
       if (!opts.remoto) anunciarQuarto('Nenhum móvel para guardar.');
@@ -2622,6 +2667,7 @@
   // ---- WIRED, foto, capacete, estacao PC
   function abrirWiredAgente(classe, agenteId) {
     var ag = agentePorId(agenteId || agenteEscolhido);
+    if (!ag) { avisarSemAgenteCadastrado(); return; }
     var m = motorQuarto();
     if (!m) { anunciarQuarto('Entre num quarto primeiro.'); return; }
     var alvo = movelAlvo();
@@ -2657,6 +2703,7 @@
   }
   function fotoQuartoAgente(agenteId) {
     var ag = agentePorId(agenteId || agenteEscolhido);
+    if (!ag) { avisarSemAgenteCadastrado(); return; }
     var cena = document.querySelector('#cena');
     if (!cena || !cena.width) {
       anunciarQuarto('Não achei a cena do quarto para fotografar.');
@@ -2702,6 +2749,7 @@
   function capaceteAgente(id, opts) {
     opts = opts || {};
     var ag = agentePorId(id);
+    if (!ag) { if (!opts.remoto) avisarSemAgenteCadastrado(); return false; }
     var a = agentesPresentes[id] || chamarAgente(id,
       { remoto: opts.remoto, silencioso: true });
     if (!a) return false;
@@ -2737,6 +2785,7 @@
     // EstacaoTrabalho.cs: PC sobre mesa/balcao + cadeira perto,
     // prioridade de assento, liga o PC e guarda estado original.
     var ag = agentePorId(id);
+    if (!ag) { avisarSemAgenteCadastrado(); return; }
     var m = motorQuarto();
     if (!m) { anunciarQuarto('Entre num quarto primeiro.'); return; }
     if (!agentesPresentes[id]) chamarAgente(id, { silencioso: true });
@@ -2920,26 +2969,15 @@
   // ---- Reuniao no quarto
   function opiniaoAgente(ag, pauta) {
     var p = pauta || 'o próximo passo';
-    var textos = {
-      muse: 'Minha opinião sobre "' + p + '": a gente decide o ' +
-        'essencial agora, divide por função e eu acompanho até entregar.',
-      programador: 'Sobre "' + p + '": dá para fazer; eu começo pela ' +
-        'parte que destrava o resto e deixo o caminho pronto.',
-      revisor: 'Sobre "' + p + '": antes de aprovar, confiro se está ' +
-        'completo e se nada aprovado foi mexido sem pedir.',
-      testador: 'Sobre "' + p + '": só considero pronto depois de ' +
-        'testar no aparelho, do jeito que o dono usa.',
-      visual: 'Sobre "' + p + '": cuido para ficar bonito e legível ' +
-        'na tela pequena, sem tampar o quarto.',
-      gemini: 'Sobre "' + p + '": pesquisei o caminho mais curto; ' +
-        'apoio a equipe com o que faltar de informação.'
-    };
-    return textos[ag.id] || textos.muse;
+    return 'Sobre "' + p + '": da minha parte como ' +
+      ag.funcao.toLowerCase() + ', eu faço o que cabe à minha função, ' +
+      'aviso se travar e só considero pronto depois de conferir.';
   }
   function reuniaoQuarto(pauta) {
     pauta = String(pauta || '').trim() || 'o próximo passo da equipe';
     var m = motorQuarto();
     if (!m) { anunciarQuarto('Entre num quarto primeiro.'); return; }
+    if (!AGENTES_QUARTO.length) { avisarSemAgenteCadastrado(); return; }
     if (reuniaoRodando) {
       anunciarQuarto('Já tem uma reunião acontecendo no quarto.');
       return;
@@ -2954,7 +2992,7 @@
     });
     if (!presentes.length) {
       reuniaoRodando = false;
-      anunciarQuarto('Nenhum agente conseguiu entrar para a reunião.');
+      anunciarQuarto('Nenhuma IA cadastrada conseguiu entrar para a reunião.');
       return;
     }
     // Mesa ou quadro como centro; sem eles, circulo em volta do dono.
@@ -3010,19 +3048,22 @@
         });
       });
       return fila.then(function () {
+        var responsavel = presentes.find(function (a) {
+          return /gerente/i.test(a.funcao); }) || presentes[0];
         var conclusao = 'Conclusão da reunião sobre "' + pauta +
           '": cada um cuida da sua parte (' +
           presentes.map(function (a) { return a.nome; }).join(', ') +
-          '), o Gerente acompanha e só anuncia depois de feito e ' +
-          'testado.';
-        falaAgente(agentePorId('muse'), conclusao);
+          '), ' + responsavel.nome + ' acompanha e só anuncia depois ' +
+          'de feito e testado.';
+        falaAgente(responsavel, conclusao);
         registrarAcaoAgente('reuniao', 'Reunião sobre "' + pauta +
-          '" com ' + presentes.length + ' agentes',
-          agentePorId('muse'));
+          '" com ' + presentes.length + ' agentes cadastrados',
+          responsavel);
         try {
           if (window.parent && window.parent !== window)
             window.parent.postMessage({ tipo: 'hotel-reuniao-quarto',
               pauta: pauta, opinioes: opinioes, conclusao: conclusao,
+              participantes: presentes.map(function (a) { return a.nome; }),
               sala: salaAtual || '', em: Date.now() }, '*');
         } catch (e) {}
         anunciarQuarto('Reunião concluída e registrada. ' +
@@ -3035,7 +3076,8 @@
   // ---- Outro cliente aplicou: replica sem eco nem anuncio local
   function aplicarRemotoAgentes(d) {
     if (!d || d.deId === meuId) return;
-    var ag = agentePorId(d.agente || 'muse');
+    var ag = agentePorId(d.agente);
+    if (!ag && d.tipo !== 'quarto-bloco') return;
     if (d.tipo === 'chamar') chamarAgente(ag.id,
       { remoto: true, casa: d.casa });
     else if (d.tipo === 'sumir') sumirAgente(ag.id, { remoto: true });
@@ -3090,6 +3132,9 @@
     var cmd = (partes[0] || 'ajuda').toLowerCase()
       .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
     var arg = partes.slice(1).join(' ');
+    if (!AGENTES_QUARTO.length && cmd !== 'ajuda') {
+      avisarSemAgenteCadastrado(); atualizarPainelAgentes(); return;
+    }
     if (cmd === 'chamar') {
       if (/todos/i.test(arg))
         AGENTES_QUARTO.forEach(function (a) { chamarAgente(a.id); });
@@ -3204,12 +3249,7 @@
     var selAgente = document.createElement('select');
     selAgente.style.cssText = 'flex:1;min-width:110px;padding:6px;' +
       'border-radius:8px;font:600 12px sans-serif';
-    AGENTES_QUARTO.forEach(function (a) {
-      var o = document.createElement('option');
-      o.value = a.id; o.textContent = a.nome + ' · ' + a.funcao;
-      selAgente.appendChild(o);
-    });
-    selAgente.value = agenteEscolhido;
+    selAgente.value = agenteEscolhido || '';
     selAgente.onchange = function () {
       agenteEscolhido = selAgente.value;
     };
@@ -3443,8 +3483,34 @@
       ? 'Alvo: ' + nomeMovel(alvo) + ' (' + alvo.classe + ')' +
         (alvo.lado ? ' · parede' : ' · casa ' + alvo.x + ',' + alvo.y)
       : 'Nenhum móvel no quarto.';
-    if (uiAgentes.selAgente.value !== agenteEscolhido)
-      uiAgentes.selAgente.value = agenteEscolhido;
+    uiAgentes.selAgente.innerHTML = '';
+    if (!AGENTES_QUARTO.length) {
+      var o0 = document.createElement('option');
+      o0.value = ''; o0.textContent = 'Nenhuma IA cadastrada';
+      uiAgentes.selAgente.appendChild(o0);
+    }
+    AGENTES_QUARTO.forEach(function (a) {
+      var o = document.createElement('option');
+      o.value = a.id; o.textContent = a.nome + ' · ' + a.funcao;
+      uiAgentes.selAgente.appendChild(o);
+    });
+    uiAgentes.selAgente.value = agenteEscolhido || '';
+    if (!AGENTES_QUARTO.length) {
+      var vazio = elAg('div', 'display:grid;gap:6px;font-size:12px',
+        'Nenhuma IA cadastrada ainda. Os bonecos do quarto são somente as IAs que você cadastrar no Agentes Superior.');
+      var cadastrar = elAg('button', CSS_BOTAO_AG, '+ Cadastrar IA');
+      cadastrar.onclick = function () {
+        try {
+          if (window.parent && window.parent !== window)
+            window.parent.postMessage(
+              { tipo: 'hotel-agentes-cadastrar' }, '*');
+          else anunciarQuarto('Abra pelo Agentes Superior para cadastrar uma IA.');
+        } catch (e) {}
+      };
+      vazio.appendChild(cadastrar);
+      trocarFilhos(uiAgentes.listaAgentes, [vazio]);
+      return;
+    }
     trocarFilhos(uiAgentes.listaAgentes, AGENTES_QUARTO.map(function (ag) {
         var presente = !!agentesPresentes[ag.id];
         var linha = elAg('div',
@@ -3473,8 +3539,10 @@
   }
   // Troca de quarto: o jogo recria motor.avatares so com o dono;
   // quem estava chamado volta a entrar, sem anunciar de novo.
+  pedirCadastroAgentes();
   setInterval(function () {
     montarUiAgentes();
+    if (!cadastroAgentesRecebido) pedirCadastroAgentes();
     var m = motorQuarto();
     if (!m) return;
     if (m.sala !== salaMotorVista) {
@@ -3879,6 +3947,8 @@
   // Executa um bloco [QUARTO] andando ate cada movel antes (aosPoucos).
   function executarBlocoQuarto(texto, agenteId) {
     var ag = agentePorId(agenteId || agenteEscolhido);
+    if (!ag) return Promise.resolve({ ok: false,
+      resultado: 'Nenhuma IA cadastrada ainda. Cadastre uma IA no Agentes Superior para ela agir no quarto.' });
     var m = motorQuarto();
     if (!m) return Promise.resolve({ ok: false,
       resultado: 'Sem quarto aberto no Hotel Aurora.' });
@@ -4355,7 +4425,9 @@
   // Pedidos do aplicativo (pai) e do chat do jogo.
   window.addEventListener('message', function (ev) {
     var d = ev.data || {};
-    if (d.tipo === 'hotel-quarto-contexto') {
+    if (d.tipo === 'hotel-agentes-cadastro') {
+      definirAgentesCadastrados(d.agentes || []);
+    } else if (d.tipo === 'hotel-quarto-contexto') {
       try {
         ev.source.postMessage({ tipo: 'hotel-quarto-contexto-resposta',
           id: d.id, contexto: contextoQuartoAgente() }, '*');
@@ -4379,7 +4451,10 @@
     capacete: capaceteAgente, pc: estacaoPcAgente,
     reuniao: reuniaoQuarto, comando: executarComandoAgente,
     quarto: executarBlocoQuarto, contextoQuarto: contextoQuartoAgente,
-    descreverSala: descreverSalaQuarto, agentes: AGENTES_QUARTO
+    descreverSala: descreverSalaQuarto,
+    definirAgentesCadastrados: definirAgentesCadastrados
   };
+  Object.defineProperty(window.agentesQuarto, 'agentes', {
+    get: function () { return AGENTES_QUARTO.slice(); } });
 
 })();
