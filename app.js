@@ -959,6 +959,12 @@ window.addEventListener('message', function(ev){
       receberAcaoAgenteHotel(d.acao || d);
       return;
     }
+    if (d.tipo === 'hotel-quarto-contexto-resposta' ||
+        d.tipo === 'hotel-quarto-resultado') {
+      var pend = pendentesQuarto[d.id];
+      if (pend) { delete pendentesQuarto[d.id]; pend(d); }
+      return;
+    }
     if (d.tipo !== 'hotel-foto-png' || !d.base64 || !d.nome) return;
     if (window.Android && Android.salvarFotoPng)
       Android.salvarFotoPng(String(d.base64), String(d.nome));
@@ -2908,7 +2914,7 @@ function filtrarAjustes(termo){
 }
 function viewAjustes(){
   var k = S.settings.keys, md = S.settings.models, tm = S.settings.team;
-  var versaoApp = '3.98';
+  var versaoApp = '3.99';
   try { if (window.Android && Android.versaoOta) versaoApp = Android.versaoOta() || versaoApp; } catch(e) {}
   var h = header();
   h += '<div class="sec"><h2>⚙️ Ajustes</h2><span>organizado por categoria</span></div>';
@@ -3387,6 +3393,63 @@ function processarFilaAgente(a){
   a.fila = C.filaRemover(a.fila, item.id);
   executarItemFila(a, item);
 }
+
+// v3.99: protocolo [QUARTO] do @Bakeend. O agente com provedor
+// recebe o contexto do quarto, responde com bloco JSON, o hotel
+// executa andando ate cada movel e devolve o resultado; repete
+// ate 15 etapas ou resposta sem bloco (fim do trabalho).
+var pendentesQuarto = {};
+function pedirAoHotel(tipo, dados, esperaMs){
+  return new Promise(function(resolve){
+    var fr = document.getElementById('hotelFrame');
+    if (!fr || !fr.contentWindow) return resolve(null);
+    var id = C.uid();
+    var timer = setTimeout(function(){
+      delete pendentesQuarto[id]; resolve(null);
+    }, esperaMs || 4000);
+    pendentesQuarto[id] = function(d){
+      clearTimeout(timer); resolve(d);
+    };
+    try {
+      fr.contentWindow.postMessage(Object.assign(
+        { tipo:tipo, id:id }, dados || {}), '*');
+    } catch(e) { clearTimeout(timer); resolve(null); }
+  });
+}
+function contextoQuartoSePreciso(a, item){
+  var texto = String(item.texto || '');
+  var querQuarto = item.hotel ||
+    /quarto|hotel|m[oó]vel|constru|wired|planta|sof[aá]|cadeira|mesa|parede|invent[aá]rio/i
+      .test(texto);
+  if (!querQuarto) return Promise.resolve('');
+  return pedirAoHotel('hotel-quarto-contexto', {}, 4000)
+    .then(function(d){ return (d && d.contexto) || ''; });
+}
+function trabalharComQuarto(a, item, etapa, promptExtra){
+  var prompt = promptExtra ||
+    (item.promptPronto ? item.promptPronto : null);
+  return callApi(a, item.texto, prompt).then(function(text){
+    if (!C.temBlocoQuarto(text)) return C.limparFalaAgente(text);
+    C.registrarPasso(a, 'bloco [QUARTO] etapa ' + etapa +
+      ': hotel executando no quarto');
+    save(); render();
+    return pedirAoHotel('hotel-quarto-executar',
+      { texto:text, agente:a.name }, 180000).then(function(d){
+      if (!d) return C.limparFalaAgente(C.falaSemBlocoQuarto(text)) +
+        '\n⚠️ O hotel não respondeu para executar o bloco [QUARTO] ' +
+        '(abra o Escritório e tente de novo). Nada foi feito no quarto.';
+      var fala = C.limparFalaAgente(d.fala || '');
+      if (etapa >= C.MAX_ETAPAS_QUARTO)
+        return (fala ? fala + '\n' : '') +
+          'Parei em ' + C.MAX_ETAPAS_QUARTO + ' etapas de obra ' +
+          '(limite do protocolo). Último resultado do hotel:\n' +
+          String(d.resultado || '').slice(0, 1500);
+      return trabalharComQuarto(a, item, etapa + 1,
+        'Pedido do dono: ' + item.texto + '\n\n' +
+        String(d.resultado || ''));
+    });
+  });
+}
 function executarItemFila(a, item){
   var prov = apiFor(a);
   if (!prov) {
@@ -3405,7 +3468,12 @@ function executarItemFila(a, item){
     nivelDoAgente(a, prov) + ')');
   save(); render();
   publishPresence(a.id, 'respondendo', 'escrevendo a resposta');
-  callApi(a, item.texto, item.promptPronto || null).then(function(text){
+  contextoQuartoSePreciso(a, item).then(function(contexto){
+    var itemCtx = contexto ? Object.assign({}, item, {
+      promptPronto:(item.promptPronto || item.texto) + '\n\n' + contexto
+    }) : item;
+    return trabalharComQuarto(a, itemCtx, 1, null);
+  }).then(function(text){
     if (geracaoAgente[a.id] !== minhaGeracao) return; // parado/forçado
     C.registrarPasso(a, 'resposta recebida e publicada na Sala');
     S.messages.push({ id:C.uid(), from:'agent', agentId:a.id,
@@ -3444,9 +3512,13 @@ function pararAgente(id, silencioso){
   geracaoAgente[id] = (geracaoAgente[id] || 0) + 1;
   ocupadoAgente[id] = false;
   delete S.localActivity[id];
-  C.registrarPasso(a, 'parado pelo dono (a fila continua)');
+  var tinhaLiberdade = !!a.liberdade;
+  a.liberdade = false;
+  C.registrarPasso(a, 'parado pelo dono (a fila continua)' +
+    (tinhaLiberdade ? '; liberdade desligada' : ''));
   publishPresence(id, 'ativo', 'livre');
-  registrarDiario(id, a.name, 'Trabalho parado pelo dono; fila continuou.', 'dono');
+  registrarDiario(id, a.name, 'Trabalho parado pelo dono; fila continuou.' +
+    (tinhaLiberdade ? ' Liberdade desligada.' : ''), 'dono');
   save(); render(); syncNow(false);
   if (!silencioso) toast('⏹ ' + a.name + ' parado. A fila dele continua.');
   processarFilaAgente(a);
@@ -3504,9 +3576,12 @@ function criarTarefasLiberdade(a, objetivo, silencioso){
   var publicar = function(titulos, origem){
     var novas = C.tarefasLiberdade(objetivo, a, titulos, origem);
     S.tasks = S.tasks.concat(novas);
+    if (origem === 'ia') novas.forEach(function(tarefa){
+      enfileirarParaAgente(a, { texto:tarefa.title, tipo:'liberdade' });
+    });
     C.registrarPasso(a, 'criou ' + novas.length + ' tarefa(s) própria(s) (' +
       (origem === 'ia' ? 'proposta da IA' : 'proposta local sem IA') +
-      '), aguardando aprovação');
+      '), ' + (origem === 'ia' ? 'já executando' : 'aguardando aprovação') + '');
     S.messages.push({ id:C.uid(), from:'system', time:Date.now(),
       text:'🕊️ Liberdade de @' + a.name + ': ' + novas.length +
         ' tarefa(s) própria(s) criada(s) a partir de "' +

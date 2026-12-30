@@ -210,6 +210,10 @@
 
   var CDN = 'https://cdn.habboassets.com';
   var CHAVE = 'hotel-superior-estado';
+  // Ao abrir/recarregar, o jogo le o estado salvo (ja com o
+  // inventario do agente): a trava da sessao anterior sai, senao
+  // compra/guardar pela tela depois seria sobrescrito para sempre.
+  try { localStorage.removeItem('hotel-inventario-agente'); } catch (e) {}
   var fetchOriginal = window.fetch.bind(window);
 
   // Dados locais (moveis/figura/dancas/efeitos): o print do Crystian
@@ -423,6 +427,7 @@
       : 'Dono-' + meuId.slice(2, 6);
   }
   var ws = null, wsRef = 0, wsPronto = false, filaWs = [];
+  var falasRecentes = []; // anti-flood do chat (servidor original)
   var canais = {}; // topico -> {presenca:{}, aoEvento, aoPresenca}
   function wsEnviar(obj) {
     var txt = JSON.stringify(obj);
@@ -1065,9 +1070,8 @@
     mercadoRecarregarTimer = setTimeout(carregarMercado, 600);
   }
   function receberVendaMercado(d) {
-    // Vendi: credito (preco menos taxa de 1%) entra no proximo salvar.
-    var taxa = Math.max(1, Math.ceil((d.preco || 0) * 0.01));
-    creditarPendente(Math.max(0, (d.preco || 0) - taxa));
+    // Vendi: vendedor recebe integral, taxa 0 (original).
+    creditarPendente(Math.max(0, d.preco || 0));
     agendarRecarregarMercado();
   }
 
@@ -1390,16 +1394,21 @@
                 salaNome: e.sala_nome, titulo: e.titulo,
                 desc: e.descricao, categoria: e.categoria,
                 dono: e.dono, minutos: e.minutos,
-                criadoEm: Date.parse(e.criado_em) || 0 };
+                criadoEm: Date.parse(e.criado_em) || 0,
+                expiraEm: (Date.parse(e.criado_em) || 0) +
+                  (e.minutos || 60) * 60000 };
             });
           }).catch(function () { return []; });
         });
       if (modo === 'storage') return storageLerPasta('eventos/');
       return [];
     }).then(function (lista) {
-      var limite = Date.now() - 2 * 3600000;
+      var agora = Date.now();
       return (lista || []).filter(function (e) {
-        return e && (e.criadoEm || 0) > limite;
+        if (!e) return false;
+        var expira = e.expiraEm ||
+          ((e.criadoEm || 0) + (e.minutos || 60) * 60000);
+        return expira > agora;
       });
     }).catch(function () { return []; });
   }
@@ -1424,6 +1433,20 @@
     }
     if (rota === '/conta' && metodo === 'POST' &&
         corpo.acao === 'salvar' && corpo.estado) {
+      // v3.99: guardar/comprar do agente mexeu no inventario salvo;
+      // a memoria do jogo esta antiga ate recarregar, entao o
+      // salvamento preserva o inventario/moedas do agente.
+      try {
+        if (localStorage.getItem('hotel-inventario-agente')) {
+          var salvoInv = estadoSalvo() || {};
+          if (salvoInv.inventario)
+            corpo.estado.inventario = salvoInv.inventario;
+          if (salvoInv.moedas) corpo.estado.moedas = salvoInv.moedas;
+          if (salvoInv.pares != null) corpo.estado.pares = salvoInv.pares;
+          opcoes = Object.assign({}, opcoes,
+            { body: JSON.stringify(corpo) });
+        }
+      } catch (e) {}
       return fetchPonte(entrada, opcoes).then(function (r) {
         var estado = estadoSalvo();
         if (estado) {
@@ -1439,16 +1462,41 @@
     if (rota === '/chat' && metodo === 'POST') {
       if (Date.now() < silenciadoAte)
         return respostaJson({ erro: 'silenciado' }, 403);
-      var fala = { deId: meuId, nome: meuNome(), modo: corpo.modo,
-        texto: String(corpo.texto || '').slice(0, 500),
-        para: corpo.para, x: corpo.x, y: corpo.y };
-      // v3.98: :agente ... e comando dos bonecos no quarto (ver
-      // secao Agentes no quarto): executa aqui e nao vira fala.
-      var comandoAgente = fala.texto.trim().match(/^:agentes?\b\s*(.*)$/i);
-      if (comandoAgente) {
-        executarComandoAgente(comandoAgente[1] || '');
+      // Regras do servidor original: texto aparado ate 120, sem
+      // caracteres de controle, modo fechado, sussurro so para
+      // outro presente, falar/gritar sem destinatario, anti-flood.
+      var textoFala = String(corpo.texto || '').trim();
+      // Comando dos agentes nao e fala: bloco [QUARTO] passa de
+      // 120 caracteres e nao pode cair na regra da fala.
+      var comandoCedo = textoFala.match(/^:agentes?\b\s*([\s\S]*)$/i);
+      if (comandoCedo) {
+        executarComandoAgente(comandoCedo[1] || '');
         return respostaJson({ ok: true });
       }
+      if (!textoFala || textoFala.length > 120 ||
+          /[\u0000-\u001f\u007f]/.test(textoFala))
+        return respostaJson({ erro: 'Mensagem inválida.' }, 400);
+      if (['falar', 'gritar', 'sussurrar'].indexOf(corpo.modo) < 0)
+        return respostaJson({ erro: 'Modo inválido.' }, 400);
+      if (corpo.modo === 'sussurrar' &&
+          (!corpo.para || corpo.para === meuId ||
+           !pessoasSala[corpo.para]))
+        return respostaJson({ erro: 'Destinatário inválido.' }, 400);
+      if (corpo.modo !== 'sussurrar' && corpo.para)
+        return respostaJson({ erro: 'Falar/gritar não tem destinatário.' }, 409);
+      var agoraFlood = Date.now();
+      falasRecentes = falasRecentes.filter(function (f) {
+        return agoraFlood - f.em < 5000;
+      });
+      if (falasRecentes.length >= 5 ||
+          falasRecentes.filter(function (f) {
+            return f.texto === textoFala;
+          }).length >= 2)
+        return respostaJson({ erro: 'Devagar com as mensagens.' }, 429);
+      falasRecentes.push({ em: agoraFlood, texto: textoFala });
+      var fala = { deId: meuId, nome: meuNome(), modo: corpo.modo,
+        texto: textoFala,
+        para: corpo.para, x: corpo.x, y: corpo.y };
       // v3.97: @nome na fala chama o agente da equipe (tarefa na
       // Sala). A fala continua aparecendo na sala, como sempre.
       if (/^@\S+/.test(fala.texto.trim()))
@@ -1466,7 +1514,26 @@
         if (topicoSala) difundir(topicoSala, 'wiredSync',
           { deId: meuId, sala: salaAtual, evento: corpo.evento });
       } else {
-        var av = Object.assign({}, corpo); delete av.chave;
+        // Presenca so com campos/tipos do servidor original.
+        var av = {};
+        ['x', 'y', 'z', 'dir', 'handitem', 'efeitoId'].forEach(
+          function (k) {
+            if (typeof corpo[k] === 'number' && isFinite(corpo[k]))
+              av[k] = corpo[k];
+          });
+        if (av.dir != null) av.dir = ((Math.round(av.dir) % 8) + 8) % 8;
+        ['base', 'gesto'].forEach(function (k) {
+          if (typeof corpo[k] === 'string')
+            av[k] = corpo[k].slice(0, 20);
+        });
+        ['danca', 'dormindo', 'noChao'].forEach(function (k) {
+          if (typeof corpo[k] === 'boolean') av[k] = corpo[k];
+        });
+        if (typeof corpo.figura === 'string')
+          av.figura = corpo.figura.slice(0, 200);
+        if (typeof corpo.lema === 'string')
+          av.lema = corpo.lema.slice(0, 38);
+        if (Array.isArray(corpo.destino)) av.destino = corpo.destino;
         pessoasSala[meuId] = av;
         if (topicoSala) {
           difundir(topicoSala, 'avatar',
@@ -1479,9 +1546,15 @@
       return respostaJson({ ok: true });
     }
     if (rota === '/interacao' && metodo === 'POST') {
-      if (topicoSala) difundir(topicoSala, 'interacao',
-        { deId: meuId, deNome: meuNome(), paraId: corpo.para,
-          tipo: corpo.tipo, item: corpo.item });
+      var alvoInt = pessoasSala[corpo.para];
+      if (!corpo.tipo || !alvoInt || corpo.para === meuId)
+        return respostaJson({ erro: 'Interação inválida.' }, 400);
+      var evInt = { deId: meuId, deNome: meuNome(),
+        paraId: corpo.para, paraNome: alvoInt.nome,
+        tipo: String(corpo.tipo).slice(0, 30),
+        item: typeof corpo.item === 'number' ? corpo.item : undefined };
+      if (topicoSala) difundir(topicoSala, 'interacao', evInt);
+      entregar(Object.assign({ interacao: true }, evInt));
       return respostaJson({ ok: true });
     }
     if (rota === '/troca' && metodo === 'POST') {
@@ -1523,9 +1596,11 @@
       return respostaJson({ ok: true });
     }
     if (rota === '/mensagens' && metodo === 'POST') {
-      var textoDm = String(corpo.texto || '').slice(0, 500);
+      var textoDm = String(corpo.texto || '').trim();
+      if (!textoDm || textoDm.length > 200 || !corpo.para)
+        return respostaJson({ erro: 'Mensagem inválida.' }, 400);
       difundir(topicoGeral, 'dm',
-        { de: meuNome(), paraNome: corpo.para,
+        { de: meuNome(), para: corpo.para, paraNome: corpo.para,
           texto: textoDm, hora: Date.now() });
       persistirDm(corpo.para, textoDm); // so grava se houver tabela
       return respostaJson({ ok: true });
@@ -1585,11 +1660,20 @@
     if (rota === '/economia' && metodo === 'POST') {
       var estadoEco = estadoSalvo() || {};
       if (corpo.acao === 'anunciar') {
-        var preco = Math.max(1, Math.floor(+corpo.preco || 0));
-        var oferta = { id: 'of-' + Date.now().toString(36) + '-' +
+        // Original: classe obrigatoria, preco 1..teto por vendas,
+        // nome ate 60, taxa 0.
+        var preco = Math.floor(+corpo.preco || 0);
+        var vendas = estadoEco.vendasMercado || 0;
+        var teto = vendas >= 100 ? 100000 : vendas >= 40 ? 10000
+          : vendas >= 15 ? 1000 : vendas >= 5 ? 100 : 10;
+        if (!corpo.classe || preco < 1 || preco > teto)
+          return respostaJson({ erro: 'Preço fora do limite do ' +
+            'mercado (1 a ' + teto + ').' }, 400);
+        var oferta = { id: 'mkt-' + Date.now().toString(36) + '-' +
             Math.random().toString(36).slice(2, 8),
-          classe: String(corpo.classe || ''), nome: corpo.nome ||
-            corpo.classe, preco: preco, vendedor: meuNome(),
+          classe: String(corpo.classe || ''),
+          nome: String(corpo.nome || corpo.classe).slice(0, 60),
+          preco: preco, vendedor: meuNome(),
           vendedorId: estadoEco.donoId || meuId,
           vendedorAparelho: meuId, status: 'ativo',
           criadoEm: Date.now() };
@@ -1623,16 +1707,9 @@
           var minha = alvo.vendedorAparelho === meuId;
           if (corpo.acao === 'cancelar_mercado' && !minha)
             return respostaJson(
-              { erro: 'Só o vendedor cancela o anúncio.' }, 403);
-          if (corpo.acao === 'comprar_mercado' && minha)
-            return respostaJson(
-              { erro: 'Você não pode comprar o próprio anúncio.' },
-              400);
-          var carteira = carteiraDe(estadoEco);
-          if (corpo.acao === 'comprar_mercado' &&
-              carteira.creditos < alvo.preco)
-            return respostaJson(
-              { erro: 'Saldo insuficiente de créditos.' }, 400);
+              { erro: 'Oferta não encontrada.' }, 404);
+          // Original nao confere saldo nem auto-compra no mercado
+          // (saldo ilimitado); vendedor recebe integral, taxa 0.
           return sondarPersistencia().then(function (modo) {
             if (modo === 'tabelas') {
               if (corpo.acao === 'cancelar_mercado')
@@ -1700,31 +1777,20 @@
         if (corpo.acao === 'bonus_hc') {
           if (!((est2.hcAte || 0) > agora))
             return respostaJson(
-              { erro: 'Habbo Club inativo.' }, 400);
-          var hoje = new Date().toDateString();
-          if (est2._bonusHcDia === hoje)
+              { erro: 'Habbo Club inativo.' }, 403);
+          var hoje = new Date().toISOString().slice(0, 10);
+          if (est2.bonusDia === hoje || est2._bonusHcDia === hoje)
             return respostaJson(
-              { erro: 'Bônus de hoje já resgatado.' }, 400);
-          est2._bonusHcDia = hoje;
+              { erro: 'Bônus de hoje já resgatado.' }, 409);
+          est2.bonusDia = hoje; est2._bonusHcDia = hoje;
           est2.moedas.creditos = (est2.moedas.creditos || 0) + 50;
-        } else if (corpo.tipo === 'hc') {
-          if ((est2.moedas.creditos || 0) < 50)
-            return respostaJson({ erro: 'Saldo insuficiente.' }, 400);
-          est2.moedas.creditos -= 50;
-          est2.hcAte = Math.max(agora, est2.hcAte || 0) + trintaDias;
         } else if (corpo.tipo === 'bc') {
-          if ((est2.moedas.creditos || 0) < 30)
-            return respostaJson({ erro: 'Saldo insuficiente.' }, 400);
-          est2.moedas.creditos -= 30;
-          if ((est2.bcAte || 0) > agora) {
-            est2.bcAte += trintaDias;
-            est2.bcLimite = (est2.bcLimite || 250) + 250;
-          } else {
-            est2.bcAte = agora + trintaDias;
-            est2.bcUsados = 0; est2.bcLimite = 250;
-          }
-        } else return respostaJson({ erro: 'Clube desconhecido.' },
-          400);
+          // Clube original nao cobra; BC soma 250 ao limite.
+          est2.bcAte = Math.max(agora, est2.bcAte || 0) + trintaDias;
+          est2.bcLimite = (est2.bcLimite || 250) + 250;
+        } else {
+          est2.hcAte = Math.max(agora, est2.hcAte || 0) + trintaDias;
+        }
         est2._atualizadoEm = Date.now();
         try { localStorage.setItem(CHAVE, JSON.stringify(est2)); }
         catch (e) {}
@@ -1740,9 +1806,11 @@
               online = true;
           });
         if (!online) return respostaJson(
-          { erro: 'Destinatário offline.' }, 404);
+          { erro: String(corpo.para || 'Destinatário') +
+            ' não está online.' }, 404);
         difundir(topicoGeral, 'presente', { paraNome: corpo.para,
-          de: meuNome(), classe: corpo.classe });
+          de: meuNome(), classe: corpo.classe,
+          mensagem: String(corpo.mensagem || '').slice(0, 120) });
         return respostaJson({ ok: true });
       }
       if (corpo.acao === 'comprar' ||
@@ -1768,14 +1836,20 @@
           corpo.acao === 'banir') {
         difundir(topicoGeral, 'moderacao', { acao: corpo.acao,
           paraNome: corpo.alvo, alvo: corpo.alvo,
-          minutos: corpo.minutos || 5, sala: corpo.sala,
+          minutos: corpo.minutos != null ? corpo.minutos
+            : (corpo.acao === 'banir' ? 0 : 5), sala: corpo.sala,
           deNome: meuNome() });
       }
       return respostaJson({ ok: true });
     }
     if (rota === '/agente' && metodo === 'POST') {
-      if (!String(corpo.texto || '').trim())
-        return respostaJson({ erro: 'Pedido vazio.' }, 400);
+      var textoAg = String(corpo.texto || '').trim();
+      if (!textoAg || textoAg.length > 1000)
+        return respostaJson({ erro: 'Pedido precisa ter de 1 a 1000 caracteres.' }, 400);
+      var tipoAg = String(corpo.tipo || '').toLowerCase();
+      if (['claude', 'codex', 'antigravity', 'muse'].indexOf(tipoAg) < 0 &&
+          tipoAg.charAt(0) !== '@')
+        return respostaJson({ erro: 'Tipo de agente desconhecido.' }, 400);
       return enviarPedidoAgente(corpo.tipo, corpo.texto,
         corpo.lugar || null).then(function (pedido) {
         return respostaJson({ ok: true, id: pedido.id,
@@ -1788,13 +1862,37 @@
       });
     }
     if (rota === '/eventos' && metodo === 'POST') {
-      var evento = { id: 'ev-' + Date.now().toString(36) + '-' +
+      if (corpo.acao === 'encerrar') {
+        return sondarPersistencia().then(function (modo) {
+          if (modo === 'storage')
+            return storageLerPasta('eventos/').then(function (lista) {
+              return Promise.all((lista || []).filter(function (e) {
+                return e && e.salaId === corpo.salaId &&
+                  e.dono === meuNome();
+              }).map(function (e) {
+                return storageApagar('eventos/' + e.id + '.json');
+              }));
+            });
+          return false;
+        }).then(function () {
+          return carregarEventos().then(function (eventos) {
+            return respostaJson({ ok: true, eventos: eventos });
+          });
+        });
+      }
+      if (!corpo.salaId || !String(corpo.titulo || '').trim())
+        return respostaJson({ erro: 'Evento precisa de sala e título.' }, 400);
+      var minutosEv = Math.min(180, Math.max(5,
+        Math.floor(+corpo.minutos || 60)));
+      var evento = { id: 'evt-' + Date.now().toString(36) + '-' +
           Math.random().toString(36).slice(2, 8),
         salaId: corpo.salaId, salaNome: corpo.salaNome,
-        titulo: String(corpo.titulo || '').slice(0, 60),
-        desc: String(corpo.desc || '').slice(0, 160),
-        categoria: corpo.categoria || 'Festas', dono: meuNome(),
-        minutos: corpo.minutos || 60, criadoEm: Date.now() };
+        titulo: String(corpo.titulo || '').trim().slice(0, 60),
+        desc: String(corpo.desc || '').trim().slice(0, 160),
+        categoria: String(corpo.categoria || 'Festas').slice(0, 30),
+        dono: meuNome(), minutos: minutosEv,
+        criadoEm: Date.now(),
+        expiraEm: Date.now() + minutosEv * 60000 };
       return sondarPersistencia().then(function (modo) {
         if (modo === 'tabelas')
           return rpc('hotel_promover_evento', { p_id: evento.id,
@@ -1803,8 +1901,17 @@
             p_categoria: evento.categoria, p_dono: evento.dono,
             p_de_id: meuId, p_minutos: evento.minutos });
         if (modo === 'storage')
-          return storageGravar('eventos/' + evento.id + '.json',
-            evento);
+          return storageLerPasta('eventos/').then(function (lista) {
+            return Promise.all((lista || []).filter(function (e) {
+              return e && e.salaId === evento.salaId &&
+                e.dono === evento.dono;
+            }).map(function (e) {
+              return storageApagar('eventos/' + e.id + '.json');
+            }));
+          }).then(function () {
+            return storageGravar('eventos/' + evento.id + '.json',
+              evento);
+          });
         return false;
       }).then(function () {
         return carregarEventos().then(function (eventos) {
@@ -1861,9 +1968,13 @@
       var chaveVar = metodo === 'GET'
         ? new URLSearchParams(caminho.split('?')[1] || '').get('chave')
         : corpo.chave;
-      if (!chaveVar) return respostaJson({ erro: 'sem chave' }, 400);
+      if (!chaveVar || !/^[\w.-]{1,64}$/.test(String(chaveVar)))
+        return respostaJson({ erro: 'chave inválida' }, 400);
+      if (metodo !== 'GET' &&
+          (typeof corpo.valor !== 'number' || !isFinite(corpo.valor)))
+        return respostaJson({ erro: 'valor precisa ser número' }, 400);
       var arquivoVar = 'wired-var/' +
-        encodeURIComponent(String(chaveVar).slice(0, 120)) + '.json';
+        encodeURIComponent(String(chaveVar)) + '.json';
       if (metodo === 'GET') {
         return sondarPersistencia().then(function (modo) {
           if (modo === 'tabelas')
@@ -1877,7 +1988,8 @@
             });
           return null;
         }).then(function (valor) {
-          return respostaJson({ valor: valor });
+          return respostaJson({ chave: chaveVar,
+            valor: typeof valor === 'number' ? valor : 0 });
         });
       }
       return sondarPersistencia().then(function (modo) {
@@ -1889,13 +2001,18 @@
             valor: corpo.valor === undefined ? null : corpo.valor,
             atualizadoEm: Date.now() });
         return false;
-      }).then(function () { return respostaJson({ ok: true }); });
+      }).then(function () {
+        return respostaJson({ ok: true, chave: chaveVar,
+          valor: corpo.valor });
+      });
     }
     if (rota === '/construir') {
-      // Nenhum codigo do jogo chama esta rota; sem equivalente
-      // honesto fora do servidor Node dele.
-      return Promise.reject(new TypeError(
-        'Recurso do servidor Node ainda nao ligado'));
+      // v3.99: protocolo [QUARTO] do @Bakeend executado na ponte
+      // (construir.mjs portado): contexto ou bloco na resposta.
+      if (corpo.contexto || !corpo.texto)
+        return respostaJson({ contexto: contextoQuartoAgente() });
+      return executarBlocoQuarto(corpo.texto, corpo.agente)
+        .then(function (r) { return respostaJson(r); });
     }
     return fetchPonte(entrada, opcoes);
   };
@@ -2617,48 +2734,188 @@
       /computador|laptop/i.test((info && info.nome) || '');
   }
   function estacaoPcAgente(id) {
+    // EstacaoTrabalho.cs: PC sobre mesa/balcao + cadeira perto,
+    // prioridade de assento, liga o PC e guarda estado original.
     var ag = agentePorId(id);
     var m = motorQuarto();
     if (!m) { anunciarQuarto('Entre num quarto primeiro.'); return; }
     if (!agentesPresentes[id]) chamarAgente(id, { silencioso: true });
-    var pc = m.sala.dados.moveis.find(ehComputador);
-    if (!pc) {
-      anunciarQuarto('Não há computador no quarto; ' + ag.nome +
-        ' vai colocar um.');
-      pc = construirMovel('computer_flatscreen', id);
-      if (!pc) return;
-    }
-    // Cadeira ao lado do PC: senta nela; sem cadeira, fica em pe.
-    var cadeira = null;
-    m.sala.dados.moveis.forEach(function (x) {
-      var info = m.sala.catalogo.get(x.classe);
-      if (info && info.senta &&
-          Math.abs(x.x - pc.x) + Math.abs(x.y - pc.y) <= 2)
-        cadeira = x;
+    var s = m.sala;
+    var ehMesa = function (mv) {
+      var info = s.catalogo.get(mv.classe); if (!info) return false;
+      if (mv.lado || info.senta || info.deita) return false;
+      return /mesa|escrivaninha|balc[aã]o|bancada/i.test(info.nome || '') ||
+        /table|desk|mesa|escrivaninha|office_table|conf_table|work_table|counter|balcao/i
+          .test(mv.classe);
+    };
+    var pcs = s.dados.moveis.filter(function (mv) {
+      return !mv.lado && ehComputador(mv);
     });
-    var destino = cadeira ? [cadeira.x, cadeira.y]
-      : casaLivrePerto(pc.x + 1, pc.y, agentesPresentes[id], 3);
-    andarAgente(id, destino, { silencioso: true }).then(function (ok) {
+    if (!pcs.length) {
+      anunciarQuarto('Coloque um computador em cima de uma mesa e ' +
+        'uma cadeira perto dela para o agente trabalhar.');
+      return;
+    }
+    var candidatos = [];
+    pcs.forEach(function (pc) {
+      var apoios = s.dados.moveis.filter(function (mv) {
+        if (mv === pc || !ehMesa(mv)) return false;
+        var topo = mv.z + (s.info(mv).altura || 0);
+        return pc.z > 0.05 && pc.z >= topo - 0.15 &&
+          s.casas(s.info(mv), mv.x, mv.y, mv.dir).some(function (c) {
+            return c[0] === pc.x && c[1] === pc.y;
+          });
+      }).sort(function (a, b) {
+        return (b.z + s.info(b).altura) - (a.z + s.info(a).altura);
+      });
+      if (!apoios.length) return;
+      var mesa = apoios[0];
+      s.dados.moveis.forEach(function (mv) {
+        var info = s.catalogo.get(mv.classe);
+        if (!info || !info.senta || mv.lado) return;
+        var distPc = Math.abs(mv.x - pc.x) + Math.abs(mv.y - pc.y);
+        var distMesa = Math.min.apply(null,
+          s.casas(s.info(mesa), mesa.x, mesa.y, mesa.dir).map(
+            function (c) {
+              return Math.abs(mv.x - c[0]) + Math.abs(mv.y - c[1]);
+            }));
+        var prioridade = distPc === 1 ? 0 : distMesa === 1 ? 1
+          : (Math.abs(mv.x - pc.x) === 1 &&
+             Math.abs(mv.y - pc.y) === 1) ? 2 : null;
+        if (prioridade === null) return;
+        var ocupado = m.avatares.some(function (a) {
+          return a !== agentesPresentes[id] && a.casa &&
+            a.casa[0] === mv.x && a.casa[1] === mv.y;
+        });
+        if (ocupado) return;
+        var a = agentesPresentes[id];
+        candidatos.push({ pc: pc, mesa: mesa, cadeira: mv,
+          prioridade: prioridade,
+          desempate: distPc + 0.1 * (a
+            ? Math.abs(a.casa[0] - mv.x) + Math.abs(a.casa[1] - mv.y)
+            : 0) });
+      });
+    });
+    if (!candidatos.length) {
+      var algumSobreMesa = pcs.some(function (pc) { return pc.z > 0.05; });
+      anunciarQuarto(algumSobreMesa
+        ? 'Coloque uma cadeira perto da mesa do computador para o agente sentar e trabalhar.'
+        : 'O computador precisa estar em cima de uma mesa ou balcão (com uma cadeira perto) para o agente trabalhar.');
+      return;
+    }
+    candidatos.sort(function (a, b) {
+      return a.prioridade - b.prioridade || a.desempate - b.desempate;
+    });
+    var esc = candidatos[0];
+    andarAgente(id, [esc.cadeira.x, esc.cadeira.y],
+      { silencioso: true }).then(function (ok) {
       var a = agentesPresentes[id];
-      if (!ok || !a) return; // andar ja anunciou a falha
-      var dx = Math.sign(pc.x - a.casa[0]),
-        dy = Math.sign(pc.y - a.casa[1]);
-      a.dir = [[7, 0, 1], [6, a.dir, 2], [5, 4, 3]][dy + 1][dx + 1];
-      a.fala = 2;
-      registrarAcaoAgente('pc', ag.nome + ' foi para a estação PC (' +
-        nomeMovel(pc) + ')', ag);
-      if (a.base === 'sit') {
-        anunciarQuarto(ag.nome + ' sentou na estação PC.');
-        falaAgente(ag, 'Sentado no PC, trabalhando em ' +
-          ag.funcao.toLowerCase() + '.');
-      } else {
-        anunciarQuarto(ag.nome + ' está em pé junto ao PC ' +
-          '(sem cadeira livre ao lado).');
-        falaAgente(ag, 'Estou no PC, em pé mesmo. ' +
-          'Uma cadeira ao lado ajudaria!');
+      if (!ok || !a || a.base !== 'sit') {
+        anunciarQuarto(ag.nome + ' não conseguiu sentar na estação PC.');
+        return;
       }
+      var dx = Math.sign(esc.pc.x - a.casa[0]),
+        dy = Math.sign(esc.pc.y - a.casa[1]);
+      a.dir = [[7, 0, 1], [6, a.dir, 2], [5, 4, 3]][dy + 1][dx + 1];
+      if (esc.pc._estadoOriginal == null)
+        esc.pc._estadoOriginal = esc.pc.estado || 0;
+      var vis = null;
+      try { vis = m.visual(esc.pc.classe); } catch (e) {}
+      if (vis && vis.estados && vis.estados.length > 1)
+        esc.pc.estado = vis.estados[vis.estados.length - 1];
+      a.fala = 2;
+      registrarAcaoAgente('pc', ag.nome + ' sentou na estação PC (' +
+        nomeMovel(esc.pc) + ' sobre ' + nomeMovel(esc.mesa) + ')', ag);
+      anunciarQuarto(ag.nome + ' sentou na estação PC.');
+      falaAgente(ag, 'Sentado no PC, trabalhando em ' +
+        ag.funcao.toLowerCase() + '.');
+      persistirSalaAgentes();
     });
   }
+  // Rotina livre (EstacaoTrabalho.cs): agente ocioso escolhe cafe,
+  // sofa, cama, TV, estante, planta, quadro, passeio ou cumprimento.
+  var rotinaTimer = null, cumprimentos = {};
+  function rotinaLivreAgentes() {
+    var m = motorQuarto();
+    var proxima = function (ms) {
+      clearTimeout(rotinaTimer);
+      rotinaTimer = setTimeout(rotinaLivreAgentes, ms);
+    };
+    if (!m || reuniaoRodando) return proxima(15000);
+    var ociosos = AGENTES_QUARTO.filter(function (ag) {
+      var a = agentesPresentes[ag.id];
+      return a && !a.caminho.length && !a.de;
+    });
+    if (!ociosos.length) return proxima(15000);
+    var ag = ociosos[Math.floor(Math.random() * ociosos.length)];
+    var s = m.sala;
+    var acha = function (re) {
+      return s.dados.moveis.filter(function (mv) {
+        var info = s.catalogo.get(mv.classe);
+        return info && !mv.lado &&
+          (re.test(mv.classe) || re.test(info.nome || ''));
+      });
+    };
+    var opcoes = [];
+    var cafe = s.dados.moveis.filter(function (mv) {
+      var info = s.catalogo.get(mv.classe);
+      return info && !mv.lado && !info.senta && !info.deita &&
+        (info.cat === 'vending_machine' || info.cat === 'food') &&
+        /cafe|café|espresso|samovar|cha|chá|chaleira|geladeira|freezer|cooler|bebedouro|soda|drink|bar/i
+          .test(mv.classe + ' ' + (info.nome || ''));
+    });
+    if (cafe.length) opcoes.push(['cafe', cafe, 'Pegando um café']);
+    var assentos = s.dados.moveis.filter(function (mv) {
+      var info = s.catalogo.get(mv.classe);
+      return info && info.senta && !mv.lado;
+    });
+    if (assentos.length)
+      opcoes.push(['sofa', assentos, 'Indo relaxar no sofá']);
+    var camas = s.dados.moveis.filter(function (mv) {
+      var info = s.catalogo.get(mv.classe);
+      return info && info.deita && !mv.lado;
+    });
+    if (camas.length) opcoes.push(['cama', camas, 'Indo descansar']);
+    var tvs = acha(/tv|television|arcade|console/i);
+    if (tvs.length) opcoes.push(['tv', tvs, 'Indo ver TV']);
+    var estantes = acha(/shelf|bookcase|estante|livro|books/i);
+    if (estantes.length)
+      opcoes.push(['estante', estantes, 'Indo até a estante']);
+    var plantas = acha(/plant|flor|vaso|flower/i);
+    if (plantas.length)
+      opcoes.push(['planta', plantas, 'Indo até a planta']);
+    var quadros = acha(/whiteboard|blackboard|quadro/i);
+    if (quadros.length)
+      opcoes.push(['quadro', quadros, 'Dando uma olhada no quadro']);
+    var colegas = ociosos.filter(function (o) { return o.id !== ag.id; });
+    if (colegas.length) opcoes.push(['cumprimento', colegas, 'Cumprimentando']);
+    if (!opcoes.length) {
+      var a2 = agentesPresentes[ag.id];
+      var destino = casaLivrePerto(
+        a2.casa[0] + Math.floor(Math.random() * 9) - 4,
+        a2.casa[1] + Math.floor(Math.random() * 9) - 4, a2, 6);
+      if (destino) andarAgente(ag.id, destino, { silencioso: true });
+      return proxima(28000 + Math.random() * 31000);
+    }
+    var esc = opcoes[Math.floor(Math.random() * opcoes.length)];
+    var alvo = esc[1][Math.floor(Math.random() * esc[1].length)];
+    if (esc[0] === 'cumprimento') {
+      var chave = [ag.id, alvo.id].sort().join(':');
+      if (Date.now() - (cumprimentos[chave] || 0) < 600000)
+        return proxima(15000);
+      cumprimentos[chave] = Date.now();
+      andarAgente(ag.id, 'dono', { silencioso: true });
+      falaAgente(ag, 'Oi, ' + alvo.nome + '!');
+    } else {
+      andarAgente(ag.id, [alvo.x, alvo.y], { silencioso: true })
+        .then(function () {
+          var a3 = agentesPresentes[ag.id];
+          if (a3) a3.aceno = esc[0] === 'cafe' ? 2.6 : 1.5;
+        });
+    }
+    proxima(28000 + Math.random() * 31000);
+  }
+  setTimeout(rotinaLivreAgentes, 25000);
 
   // ---- Reuniao no quarto
   function opiniaoAgente(ag, pauta) {
@@ -2738,7 +2995,18 @@
           opinioes.push({ agente: ag.nome, funcao: ag.funcao,
             texto: texto });
           falaAgente(ag, texto);
-          return new Promise(function (r) { setTimeout(r, 2600); });
+          return new Promise(function (r) { setTimeout(r, 1500); });
+        });
+      });
+      // Segunda rodada: cada um responde aos colegas (original).
+      presentes.forEach(function (ag) {
+        fila = fila.then(function () {
+          var texto = 'Concordo com o essencial. Da minha parte (' +
+            ag.funcao.toLowerCase() + '), começo já e aviso se travar.';
+          opinioes.push({ agente: ag.nome, funcao: ag.funcao,
+            texto: texto });
+          falaAgente(ag, texto);
+          return new Promise(function (r) { setTimeout(r, 1500); });
         });
       });
       return fila.then(function () {
@@ -2791,6 +3059,16 @@
       guardarMovelAgente(acharMovel(d.movelId), ag.id, { remoto: true });
     else if (d.tipo === 'capacete')
       capaceteAgente(ag.id, { remoto: true, ligado: d.ligado });
+    else if (d.tipo === 'quarto-bloco' && Array.isArray(d.moveis)) {
+      // Outro aparelho executou bloco [QUARTO]: replica moveis e
+      // dados da sala aqui, sem eco e sem gravar como dono.
+      var mq = motorQuarto();
+      if (mq) {
+        mq.sala.dados.moveis = copiaMovel(d.moveis);
+        if (d.dadosSala) Object.assign(mq.sala.dados, d.dadosSala);
+        try { mq.assentar(); } catch (e) {}
+      }
+    }
     atualizarBarraAgentes();
   }
 
@@ -2831,6 +3109,15 @@
     else if (cmd === 'wired') abrirWiredAgente(arg || null, agId);
     else if (cmd === 'foto') fotoQuartoAgente(agId);
     else if (cmd === 'reuniao') reuniaoQuarto(arg);
+    else if (cmd === 'quarto') {
+      executarBlocoQuarto(arg, agId).then(function (r) {
+        anunciarQuarto(r.semBloco
+          ? 'Mande um bloco [QUARTO] com JSON. Ex.: :agente quarto [QUARTO][{"op":"buscar","texto":"sofa"}][/QUARTO]'
+          : r.resultado.slice(0, 600));
+      });
+    }
+    else if (cmd === 'contexto')
+      anunciarQuarto(contextoQuartoAgente().slice(0, 600));
     else if (cmd === 'capacete') capaceteAgente(agId);
     else if (cmd === 'pc' || cmd === 'computador') estacaoPcAgente(agId);
     else if (cmd === 'dono' || cmd === 'vir') andarAgente(agId, 'dono');
@@ -3212,6 +3499,878 @@
       atualizarBarraAgentes();
     }
   }, true);
+  // ===== v3.99: PROTOCOLO [QUARTO] DO @BAKEEND (construir.mjs) =====
+  // Substitui as acoes simplificadas da v3.98 pelo protocolo dele:
+  // o agente escreve [QUARTO] JSON, aqui confere com as regras da
+  // sala (motor/sala.js, loja.js, wired.js, planta.js do jogo),
+  // anda ate cada movel antes de mexer (aosPoucos), executa na
+  // ordem, erro numa acao nao para o bloco, e devolve
+  // [Resultado do hotel] + [Como o quarto ficou] para continuar,
+  // ate 15 etapas. Movel sai do inventario do dono; faltante e
+  // comprado automaticamente com saldo ilimitado (regra dele).
+  // So constroi em quarto do dono; fora dele recusa total.
+  var BC = window.BakeendConstruir || {};
+  var modulosJogo = null;
+  function carregarModulosJogo() {
+    if (modulosJogo) return Promise.resolve(modulosJogo);
+    return Promise.all([
+      import('./motor/wired.js'), import('./motor/loja.js'),
+      import('./motor/planta.js'), import('./motor/sala.js'),
+      import('./motor/inventario.js'), import('./motor/mobi.js')
+    ]).then(function (ms) {
+      modulosJogo = { wired: ms[0], loja: ms[1], planta: ms[2],
+        sala: ms[3], inventario: ms[4], mobi: ms[5] };
+      return modulosJogo;
+    }).catch(function () { return null; });
+  }
+  // motor.visual() e sincrono e devolve null enquanto o desenho
+  // baixa (Mobi.abrir e promessa). O executor espera o desenho de
+  // verdade; se o ambiente nao consegue baixar (site sem CORS do
+  // CDN), devolve null e quem chama decide sem fingir que conferiu.
+  function visualPronto(classe, mods) {
+    var m = motorQuarto();
+    var pronto = null;
+    try { pronto = m && m.visual(classe); } catch (e) {}
+    if (pronto) return Promise.resolve(pronto);
+    if (!mods || !mods.mobi) return Promise.resolve(null);
+    var limite = new Promise(function (r) {
+      setTimeout(function () { r(null); }, 8000);
+    });
+    return Promise.race([
+      mods.mobi.Mobi.abrir(classe).then(function (v) {
+        try { if (m) m.visuais.set(classe, v); } catch (e) {}
+        return v;
+      }).catch(function () { return null; }),
+      limite
+    ]);
+  }
+  function ehDonoQuartoAtual() {
+    var m = motorQuarto(); if (!m) return false;
+    var d = m.sala.dados;
+    return !d.publica && !d.remota;
+  }
+  function inventarioDono() {
+    var estado = estadoSalvo() || {};
+    estado.inventario = estado.inventario || {};
+    return estado;
+  }
+  function gravarInventarioDono(estado) {
+    estado._atualizadoEm = Date.now();
+    try { localStorage.setItem(CHAVE, JSON.stringify(estado)); }
+    catch (e) {}
+    // A memoria do jogo ainda tem o inventario antigo: ate recarregar
+    // o hotel, o salvamento da conta preserva este (ver /conta).
+    try { localStorage.setItem('hotel-inventario-agente', '1'); }
+    catch (e) {}
+    sincronizarConta(estado);
+  }
+  function uuidMobi() {
+    try { return crypto.randomUUID(); } catch (e) {}
+    return 'ag-' + Date.now().toString(36) + '-' +
+      Math.random().toString(36).slice(2, 10);
+  }
+  function acharMovelQuarto(id, apelidos) {
+    var m = motorQuarto(); if (!m || id == null) return null;
+    id = String(id);
+    if (apelidos && apelidos[id]) return apelidos[id];
+    var lista = m.sala.dados.moveis;
+    var exato = lista.find(function (x) { return x.idMobi === id; });
+    if (exato) return exato;
+    if (id.length >= 4) {
+      var pref = lista.filter(function (x) {
+        return x.idMobi && x.idMobi.indexOf(id) === 0 &&
+          !x.temporario && m.sala.catalogo.has(x.classe);
+      });
+      if (pref.length === 1) return pref[0];
+    }
+    return null;
+  }
+  function ehComputadorInfo(info, classe) {
+    return /computador|laptop|notebook|desktop|monitor|terminal|maquina de escrever|imac|\bpc\b/i
+        .test((info && info.nome) || '') ||
+      /computer|comp|laptop|notebook|desktop|monitor|terminal|pc|imac|macintosh|typewriter|typing|workstation|screen_pc|flatscreen_pc/i
+        .test(classe || '');
+  }
+  function descreverSalaQuarto() {
+    var m = motorQuarto(); if (!m) return 'Sem quarto aberto.';
+    var s = m.sala, d = s.dados;
+    var linhas = [];
+    linhas.push('Quarto "' + (d.nome || '') + '"' +
+      (d.desc ? ' (' + d.desc + ')' : '') + '. Piso ' +
+      ((d.piso && d.piso.cor) || '') +
+      (d.piso && d.piso.xadrez ? ' xadrez' : '') + ', parede ' +
+      ((d.parede && d.parede.cor) || '') +
+      (d.parede && d.parede.trama ? ' com trama' : '') + '.');
+    var letras = 'ABCDEFGHIJKLMNOQRSTUVWYZabcdefghijklmnopqrstuvwyz';
+    var moveis = d.moveis.filter(function (x) { return !x.lado; });
+    var letraDe = {};
+    moveis.slice(0, BC.MAX_LISTA || 200).forEach(function (x, i) {
+      letraDe[x.idMobi || i] = letras[i % letras.length];
+    });
+    var grade = [];
+    for (var y = 0; y < s.fundo; y++) {
+      var linha = '';
+      for (var x = 0; x < s.largura; x++) {
+        if (x === s.porta[0] && y === s.porta[1]) { linha += 'P'; continue; }
+        var base = s.base(x, y);
+        if (base === null) { linha += 'x'; continue; }
+        var topo = s.em(x, y).slice(-1)[0];
+        linha += topo ? (letraDe[topo.idMobi] || '#')
+          : String(Math.min(9, base));
+      }
+      grade.push(linha);
+    }
+    linhas.push('Mapa (x vazio, P porta, letra móvel de cima, número altura do piso livre):');
+    linhas = linhas.concat(grade);
+    // Maiores areas livres: retangulos sem movel, sem encostar.
+    var livres = [];
+    var ocupadaMapa = function (cx, cy) {
+      return s.base(cx, cy) === null ||
+        (cx === s.porta[0] && cy === s.porta[1]) || !!s.em(cx, cy).length;
+    };
+    for (var y0 = 0; y0 < s.fundo; y0++)
+      for (var x0 = 0; x0 < s.largura; x0++) {
+        if (ocupadaMapa(x0, y0)) continue;
+        var larg = 0;
+        while (x0 + larg < s.largura && !ocupadaMapa(x0 + larg, y0)) larg++;
+        var alt = 1, okAlt = true;
+        while (okAlt && y0 + alt < s.fundo) {
+          for (var i2 = 0; i2 < larg; i2++)
+            if (ocupadaMapa(x0 + i2, y0 + alt)) { okAlt = false; break; }
+          if (okAlt) alt++;
+        }
+        if (larg * alt > 3) livres.push({ x: x0, y: y0, w: larg, h: alt,
+          area: larg * alt });
+      }
+    livres.sort(function (a, b) { return b.area - a.area; });
+    var escolhidas = [];
+    livres.forEach(function (r) {
+      if (escolhidas.length >= 4) return;
+      var encosta = escolhidas.some(function (e) {
+        return r.x <= e.x + e.w && e.x <= r.x + r.w &&
+          r.y <= e.y + e.h && e.y <= r.y + r.h;
+      });
+      if (!encosta) escolhidas.push(r);
+    });
+    if (escolhidas.length)
+      linhas.push('Maiores áreas livres: ' + escolhidas.map(function (r) {
+        return r.w + 'x' + r.h + ' em ' + r.x + ',' + r.y;
+      }).join('; ') + '.');
+    var avisos = avisosQuarto();
+    if (avisos.length) {
+      linhas.push('Avisos:');
+      avisos.forEach(function (a) { linhas.push('- ' + a); });
+    }
+    linhas.push('Móveis (' + d.moveis.length + '):');
+    d.moveis.slice(0, BC.MAX_LISTA || 200).forEach(function (mv, i) {
+      var info = s.catalogo.get(mv.classe) || {};
+      var idCurto = String(mv.idMobi || '').slice(0, 8);
+      var onde;
+      if (mv.lado) onde = 'parede ' + mv.lado + ' casa ' +
+        (mv.lado === 'e' ? mv.y : mv.x) + ' altura ' + (mv.altura || 0);
+      else {
+        var casas = s.casas(info, mv.x, mv.y, mv.dir || 0);
+        var xs = casas.map(function (c) { return c[0]; });
+        var ys = casas.map(function (c) { return c[1]; });
+        var olha = { 0: '-y', 2: '+x', 4: '+y', 6: '-x' }[mv.dir] || '';
+        onde = 'em ' + mv.x + ',' + mv.y + ' dir ' + (mv.dir || 0) +
+          ', ocupa x ' + Math.min.apply(null, xs) + ' a ' +
+          Math.max.apply(null, xs) + ', y ' + Math.min.apply(null, ys) +
+          ' a ' + Math.max.apply(null, ys) +
+          (olha ? ', olha para ' + olha : '') + ', z ' + mv.z;
+      }
+      var extra = '';
+      if (mv.estado) extra += ' estado ' + mv.estado;
+      if (mv.wired) {
+        var w = Object.assign({}, mv.wired);
+        var alvos = (w.ids || []).map(function (id) {
+          return String(id).slice(0, 8);
+        });
+        delete w.ids; delete w.ids2; delete w.fotos;
+        extra += ' wired ' + JSON.stringify(w) +
+          (alvos.length ? ' alvos=[' + alvos.join(',') + ']' : '');
+      }
+      linhas.push((letraDe[mv.idMobi] || '·') + ' ' + idCurto + ' ' +
+        mv.classe + ' "' + (info.nome || mv.classe) + '" ' + onde + extra);
+    });
+    if (d.moveis.length > (BC.MAX_LISTA || 200))
+      linhas.push('… e mais ' + (d.moveis.length - (BC.MAX_LISTA || 200)) +
+        ' que não aparecem aqui.');
+    linhas.push('Créditos, duckets e diamantes ilimitados para todos. Não peça reposição de saldo.');
+    return linhas.join('\n');
+  }
+  function avisosQuarto() {
+    var m = motorQuarto(); if (!m) return [];
+    var s = m.sala, avisos = [];
+    var frente = [[s.porta[0] + 1, s.porta[1]], [s.porta[0], s.porta[1] + 1],
+      [s.porta[0] - 1, s.porta[1]], [s.porta[0], s.porta[1] - 1]]
+      .filter(function (c) { return s.base(c[0], c[1]) !== null; });
+    if (frente.length && frente.every(function (c) {
+      return !s.apoio(c[0], c[1]);
+    })) avisos.push('a frente da porta está bloqueada');
+    s.dados.moveis.forEach(function (mv) {
+      if (mv.lado) return;
+      var info = s.catalogo.get(mv.classe); if (!info) return;
+      var nome = info.nome || mv.classe;
+      if (ehComputadorInfo(info, mv.classe)) {
+        var embaixo = s.em(mv.x, mv.y).filter(function (o) {
+          return o !== mv && o.z < mv.z;
+        });
+        if (!embaixo.length)
+          avisos.push(nome + ' está no chão; ponha em cima de uma mesa');
+        else {
+          var d = { 0: [0, -1], 2: [1, 0], 4: [0, 1], 6: [-1, 0] }[mv.dir];
+          if (d) {
+            var cx = mv.x + d[0], cy = mv.y + d[1];
+            var mesa = embaixo[embaixo.length - 1];
+            var casasMesa = s.casas(s.info(mesa), mesa.x, mesa.y, mesa.dir);
+            while (casasMesa.some(function (c) {
+              return c[0] === cx && c[1] === cy;
+            })) { cx += d[0]; cy += d[1]; }
+            var cadeira = s.em(cx, cy).some(function (o) {
+              var oi = s.info(o);
+              return oi && oi.senta &&
+                o.dir === ((mv.dir + 4) % 8);
+            });
+            if (!cadeira)
+              avisos.push(nome + ' sem cadeira virada para ele em ' +
+                cx + ',' + cy + ' dir ' + ((mv.dir + 4) % 8));
+          }
+        }
+      }
+      if ((info.senta || info.deita) && s.emCima(mv))
+        avisos.push(nome + ' está coberto e ninguém consegue usar');
+      if (info.senta && [0, 2, 4, 6].indexOf(mv.dir) >= 0) {
+        var dd = { 0: [0, -1], 2: [1, 0], 4: [0, 1], 6: [-1, 0] }[mv.dir];
+        if (s.base(mv.x + dd[0], mv.y + dd[1]) === null)
+          avisos.push(nome + ' está virado para a parede');
+      }
+    });
+    return avisos;
+  }
+  function contextoQuartoAgente() {
+    if (!motorQuarto()) return 'Sem quarto aberto no Hotel Aurora.';
+    if (!ehDonoQuartoAtual()) return BC.CONTEXTO_NAO_DONO;
+    return BC.CONTEXTO_DONO + '\n\n' + descreverSalaQuarto();
+  }
+  function descreverMovelBusca(info, estado, mods) {
+    var partes = [info.classe, info.nome || info.classe,
+      info.cat || ''];
+    partes.push((info.x || 1) + 'x' + (info.y || 1) +
+      ' altura ' + (info.altura || 0));
+    var visual = null;
+    try { visual = motorQuarto().visual(info.classe); } catch (e) {}
+    if (visual && visual.direcoes)
+      partes.push('dir ' + visual.direcoes.join('/'));
+    if (visual && visual.estados)
+      partes.push('estados ' + visual.estados.slice(0, 12).join('/'));
+    var marcas = [];
+    if (info.parede) marcas.push('de parede');
+    if (info.senta) marcas.push('senta');
+    if (info.deita) marcas.push('deita');
+    if (info.pisa) marcas.push('pisa em cima');
+    if (info.empilha) marcas.push('aceita coisas em cima');
+    if (info.cat === 'teleport') marcas.push('vem em par');
+    if (marcas.length) partes.push(marcas.join(', '));
+    var inv = (estado.inventario || {})[info.classe];
+    if (inv && inv.n) partes.push('tem ' + inv.n + ' no inventário');
+    var peca = mods && mods.wired.pecaDe(info.classe);
+    if (peca && peca.campos) {
+      var campos = peca.campos.filter(function (c) { return c.nome; })
+        .map(function (c) {
+          return c.nome + ': ' + (c.titulo || c.nome) + ' ' + (c.t || '');
+        });
+      if (campos.length) partes.push('campos: ' + campos.join('; '));
+      if (peca.mobis) partes.push('usa alvos');
+      if (peca.mobis2) partes.push('usa alvos2');
+    }
+    return partes.join(' | ');
+  }
+  function motivoNaoCabe(info, x, y, dir, menos) {
+    var m = motorQuarto(), s = m.sala;
+    var casas = s.casas(info, x, y, dir);
+    for (var i = 0; i < casas.length; i++) {
+      var cx = casas[i][0], cy = casas[i][1];
+      if (s.base(cx, cy) === null) return 'fora do piso';
+      if (cx === s.porta[0] && cy === s.porta[1]) return 'é a porta';
+      if (s.degraus[cy] && s.degraus[cy][cx]) return 'é degrau';
+      var topo = s.em(cx, cy, menos).slice(-1)[0];
+      if (topo && !(s.info(topo).empilha || s.info(topo).pisa))
+        return 'já está "' + nomeMovel(topo) + '" (' +
+          String(topo.idMobi || '').slice(0, 8) + ')';
+      if (m.ocupada(cx, cy) && !(info.pisa || info.senta || info.deita))
+        return 'há alguém';
+    }
+    return 'alturas diferentes ou pilha alta';
+  }
+  function tirarDoInventarioOuComprar(classe, mods) {
+    var estado = inventarioDono();
+    var inv = estado.inventario;
+    var par = null;
+    if (inv[classe] && inv[classe].n > 0) {
+      if (inv[classe].pares && inv[classe].pares.length)
+        par = inv[classe].pares[0];
+      if (mods) mods.inventario.tirar(inv, classe);
+      else if (--inv[classe].n <= 0) delete inv[classe];
+    } else {
+      // Compra automatica com saldo ilimitado (regra do @Bakeend):
+      // entra no inventario e sai para o quarto; teleporte vem em par.
+      var info = motorQuarto().sala.catalogo.get(classe);
+      if (info && info.cat === 'teleport') {
+        estado.pares = (estado.pares || 0) + 1;
+        par = estado.pares;
+        if (mods) mods.inventario.guardar(inv, classe, 1, [par]);
+      }
+    }
+    gravarInventarioDono(estado);
+    return par;
+  }
+  function devolverAoInventario(mv, mods) {
+    var estado = inventarioDono();
+    if (mods) mods.inventario.guardar(estado.inventario, mv.classe, 1,
+      mv.par == null ? [] : [mv.par]);
+    else {
+      var atual = estado.inventario[mv.classe] || { n: 0, novos: 0 };
+      atual.n++; atual.novos = (atual.novos || 0) + 1;
+      estado.inventario[mv.classe] = atual;
+    }
+    gravarInventarioDono(estado);
+  }
+  function validarCampoWired(campo, valor) {
+    var t = campo.t;
+    if (t === 'regua' || t === 'numero') {
+      if (typeof valor !== 'number' || isNaN(valor)) return 'precisa ser número';
+      if (campo.min != null && valor < campo.min) return 'abaixo do mínimo ' + campo.min;
+      if (campo.max != null && valor > campo.max) return 'acima do máximo ' + campo.max;
+    } else if (t === 'opcao' || t === 'escolha') {
+      var itens = (campo.itens || []).map(function (i) {
+        return Array.isArray(i) ? i[0] : i;
+      });
+      if (itens.length && itens.indexOf(valor) < 0)
+        return 'opção fora da lista';
+    } else if (t === 'varias') {
+      if (!Array.isArray(valor)) return 'precisa ser lista';
+    } else if (t === 'caixa') {
+      if (typeof valor !== 'boolean') return 'precisa ser true ou false';
+    } else if (t === 'texto' || t === 'quem') {
+      if (typeof valor !== 'string') return 'precisa ser texto';
+      var max = t === 'quem' ? 18 : (campo.max || 1000);
+      if (valor.length > max) return 'texto passa de ' + max;
+    } else if (t === 'linhas') {
+      if (String(valor).length > 1000) return 'passa de 1000';
+    } else if (t === 'cor') {
+      if (!/^#[0-9a-fA-F]{6}$/.test(String(valor))) return 'cor precisa ser #rrggbb';
+    } else if (t === 'data') {
+      if (valor && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(String(valor)))
+        return 'data precisa ser AAAA-MM-DDTHH:MM ou vazia';
+    } else if (t === 'faixa') {
+      if (!Array.isArray(valor) || valor.length !== 2) return 'faixa precisa ser [de, até]';
+    } else if (t === 'area') {
+      if (!Array.isArray(valor) || valor.length !== 4 ||
+          valor.some(function (v) { return !Number.isInteger(v); }))
+        return 'área precisa de 4 inteiros';
+    } else if (t === 'vizinhos') {
+      if (!Array.isArray(valor) || valor.length > 25) return 'vizinhos até 25';
+    } else if (t === 'lista') {
+      if (!Array.isArray(valor) || valor.length > 64) return 'lista até 64';
+    }
+    return null;
+  }
+  // Executa um bloco [QUARTO] andando ate cada movel antes (aosPoucos).
+  function executarBlocoQuarto(texto, agenteId) {
+    var ag = agentePorId(agenteId || agenteEscolhido);
+    var m = motorQuarto();
+    if (!m) return Promise.resolve({ ok: false,
+      resultado: 'Sem quarto aberto no Hotel Aurora.' });
+    if (!ehDonoQuartoAtual())
+      return Promise.resolve({ ok: false, resultado: BC.CONTEXTO_NAO_DONO });
+    var extraido = BC.extrairBlocos(texto);
+    if (!extraido.achou)
+      return Promise.resolve({ ok: true, semBloco: true,
+        fala: extraido.fala, resultado: '' });
+    if (extraido.erro)
+      return Promise.resolve({ ok: false, fala: extraido.fala,
+        resultado: extraido.erro });
+    return carregarModulosJogo().then(function (mods) {
+      var apelidos = {}, linhas = [], mexeu = false;
+      var fila = Promise.resolve();
+      var andarAte = function (casa) {
+        if (!casa) return Promise.resolve();
+        if (!agentesPresentes[ag.id])
+          chamarAgente(ag.id, { silencioso: true });
+        capaceteAgente(ag.id, { ligado: true });
+        return andarAgente(ag.id, casa, { silencioso: true })
+          .catch(function () {});
+      };
+      var casaDaAcao = function (a) {
+        if (a.op === 'colocar' && a.parede)
+          return a.parede === 'e' ? [1, a.casa] : [a.casa, 1];
+        if (a.op === 'colocar') return [a.x, a.y];
+        var mv = acharMovelQuarto(a.id, apelidos);
+        if (mv) return mv.lado
+          ? (mv.lado === 'e' ? [1, mv.y] : [mv.x, 1]) : [mv.x, mv.y];
+        return null;
+      };
+      extraido.acoes.forEach(function (a, indice) {
+        fila = fila.then(function () {
+          var n = indice + 1;
+          var comLugar = ['colocar', 'mover', 'estado', 'guardar',
+            'configurar'].indexOf(a.op) >= 0;
+          var ir = comLugar ? andarAte(casaDaAcao(a))
+            : Promise.resolve();
+          return ir.then(function () {
+            return Promise.resolve()
+              .then(function () {
+                return executarAcaoQuarto(a, apelidos, mods, ag);
+              })
+              .then(function (r) {
+                if (r.mexeu) mexeu = true;
+                linhas.push(n + '. ' + a.op + ': ' + r.texto);
+              })
+              .catch(function (e) {
+                linhas.push(n + '. ' + a.op + ': ERRO, ' +
+                  (e && e.recusa ? e.message
+                    : 'falha do hotel nesta ação'));
+              });
+          });
+        });
+      });
+      return fila.then(function () {
+        m.assentar();
+        persistirSalaAgentes();
+        sincronizarAgentes({ tipo: 'quarto-bloco', agente: ag.id,
+          moveis: copiaMovel(m.sala.dados.moveis),
+          dadosSala: { nome: m.sala.dados.nome,
+            desc: m.sala.dados.desc, piso: m.sala.dados.piso,
+            parede: m.sala.dados.parede,
+            pisoXadrez: m.sala.dados.pisoXadrez,
+            paredeTrama: m.sala.dados.paredeTrama } });
+        registrarAcaoAgente('quarto', ag.nome + ' executou bloco ' +
+          '[QUARTO] com ' + extraido.acoes.length + ' ação(ões)', ag);
+        var resultado = '[Resultado do hotel]\n' + linhas.join('\n');
+        if (mexeu)
+          resultado += '\n\n[Como o quarto ficou]\n' +
+            descreverSalaQuarto();
+        resultado += '\n\nContinue com outro bloco [QUARTO] ou, se terminou, responda sem bloco contando o que fez.';
+        return { ok: true, fala: extraido.fala, resultado: resultado,
+          mexeu: mexeu };
+      });
+    });
+  }
+  function recusa(msg) { var e = new Error(msg); e.recusa = true; return e; }
+  function executarAcaoQuarto(a, apelidos, mods, ag) {
+    var m = motorQuarto(), s = m.sala, d = s.dados;
+    if (!a || typeof a !== 'object' || !a.op)
+      throw recusa('ação sem "op"');
+    if (a.op === 'buscar') {
+      var termos = BC.simples(a.texto).split(/\s+/).filter(Boolean);
+      var estado = inventarioDono();
+      var achados = [];
+      s.catalogo.forEach(function (info) {
+        if (mods && !mods.loja.ehVendido(info)) return;
+        var chave = BC.simples([info.nome, info.classe, info.desc,
+          info.linha].join(' '));
+        if (!termos.every(function (t) { return chave.indexOf(t) >= 0; }))
+          return;
+        var nomeClasse = BC.simples(info.nome + ' ' + info.classe);
+        achados.push({ info: info,
+          primeiro: termos.every(function (t) {
+            return nomeClasse.indexOf(t) >= 0;
+          }) ? 0 : 1 });
+      });
+      achados.sort(function (p, q) { return p.primeiro - q.primeiro; });
+      var de = Math.max(0, a.de || 0);
+      var pagina = achados.slice(de, de + (BC.POR_BUSCA || 25));
+      if (!pagina.length) return { texto: 'nada encontrado para "' +
+        (a.texto || '') + '"' };
+      // Espera o desenho da pagina (dir/estados reais). Se nenhum
+      // desenho baixa neste ambiente (site sem CORS do CDN), lista
+      // mesmo assim sem dir/estados, sem fingir que conferiu; se
+      // alguns baixam, os sem desenho somem, como no original.
+      return Promise.all(pagina.map(function (p) {
+        return visualPronto(p.info.classe, mods);
+      })).then(function (visuais) {
+        var algum = visuais.some(Boolean);
+        var mostrar = pagina.filter(function (p, i) {
+          return !algum || visuais[i];
+        });
+        return { texto: achados.length + ' resultado(s), mostrando ' +
+          (de + 1) + '-' + (de + mostrar.length) + ':\n' +
+          mostrar.map(function (p) {
+            return descreverMovelBusca(p.info, estado, mods);
+          }).join('\n') };
+      });
+    }
+    if (a.op === 'colocar') {
+      var info = s.catalogo.get(a.classe);
+      if (!info || (mods && !mods.loja.ehVendido(info)))
+        throw recusa('a classe "' + a.classe +
+          '" não existe; procure com "buscar"');
+      return visualPronto(a.classe, mods).then(function (visual2) {
+      // Sem desenho baixado neste ambiente (site sem CORS do CDN)
+      // ainda coloca pela regra da sala, com direcoes padrao e
+      // aviso no resultado; no aplicativo o desenho baixa e as
+      // direcoes/estados reais sao conferidos.
+      var mv;
+      if (a.parede) {
+        if (a.parede !== 'e' && a.parede !== 'd')
+          throw recusa('parede precisa ser "e" ou "d"');
+        var trecho = s.paredes().find(function (p) {
+          return p.lado === a.parede &&
+            (a.parede === 'e' ? p.y : p.x) === a.casa;
+        });
+        if (!trecho)
+          throw recusa('não há parede "' + a.parede + '" na casa ' + a.casa);
+        var altura = a.altura != null ? a.altura
+          : (trecho.porta ? 95 : 60);
+        var minAlt = trecho.porta ? (BC.ALTURA_PORTA || 84) : 0;
+        if (!(altura >= minAlt && altura <= (BC.PAREDE || 115)))
+          throw recusa('altura precisa ficar entre ' + minAlt + ' e 115');
+        var ordem = Math.max.apply(null, [0].concat(
+          d.moveis.map(function (x) { return x.ordem || 0; }))) + 1;
+        mv = { idMobi: uuidMobi(), classe: a.classe,
+          x: trecho.x, y: trecho.y, z: 0,
+          dir: a.parede === 'e' ? 2 : 4, estado: a.estado || 0,
+          lado: a.parede, altura: altura, ordem: ordem };
+      } else {
+        if (!Number.isInteger(a.x) || !Number.isInteger(a.y))
+          throw recusa('x e y inteiros são obrigatórios');
+        var dirs = (visual2 && visual2.direcoes) || [0, 2, 4, 6];
+        var dir = a.dir;
+        if (dir == null) dir = dirs.indexOf(2) >= 0 ? 2 : dirs[0];
+        if (dirs.length === 1) dir = dirs[0];
+        else if (dirs.indexOf(dir) < 0)
+          throw recusa('este móvel só tem as direções ' + dirs.join('/'));
+        var estadoMv = a.estado || 0;
+        if (visual2 && visual2.estados &&
+            visual2.estados.indexOf(estadoMv) < 0)
+          throw recusa('este móvel só tem os estados ' +
+            visual2.estados.slice(0, 12).join('/'));
+        var z = s.encaixe(info, a.x, a.y, dir, null,
+          function (x, y) { return m.ocupada(x, y); });
+        if (z === null)
+          throw recusa('não cabe em ' + a.x + ',' + a.y + ': ' +
+            motivoNaoCabe(info, a.x, a.y, dir, null));
+        mv = { idMobi: uuidMobi(), classe: a.classe, x: a.x, y: a.y,
+          z: z, dir: dir, estado: estadoMv };
+      }
+      var par = tirarDoInventarioOuComprar(a.classe, mods);
+      if (par != null) mv.par = par;
+      d.moveis.push(mv);
+      if (a.apelido) apelidos[a.apelido] = mv;
+      ultimoMovelAgente = mv;
+      return { mexeu: true, texto: 'colocou ' + (info.nome || a.classe) +
+        ' (' + String(mv.idMobi).slice(0, 8) + ')' +
+        (mv.lado ? ' na parede ' + mv.lado + ' casa ' + a.casa
+          : ' em ' + mv.x + ',' + mv.y + ' dir ' + mv.dir) +
+        (visual2 ? '' : ' (desenho não baixou neste ambiente; ' +
+          'confira no aplicativo)') };
+      });
+    }
+    if (a.op === 'mover') {
+      var alvo = acharMovelQuarto(a.id, apelidos);
+      if (!alvo) throw recusa('não achei o móvel "' + a.id + '" no quarto');
+      if (alvo.lado) {
+        var parede = a.parede || alvo.lado;
+        var casa = a.casa != null ? a.casa
+          : (parede === 'e' ? alvo.y : alvo.x);
+        var trecho2 = s.paredes().find(function (p) {
+          return p.lado === parede &&
+            (parede === 'e' ? p.y : p.x) === casa;
+        });
+        if (!trecho2)
+          throw recusa('não há parede "' + parede + '" na casa ' + casa);
+        var altura2 = a.altura != null ? a.altura : (alvo.altura || 60);
+        if (!(altura2 >= 0 && altura2 <= 115))
+          throw recusa('altura precisa ficar entre 0 e 115');
+        alvo.lado = parede; alvo.x = trecho2.x; alvo.y = trecho2.y;
+        alvo.altura = altura2; alvo.dir = parede === 'e' ? 2 : 4;
+        return { mexeu: true, texto: 'moveu ' + nomeMovel(alvo) +
+          ' para a parede ' + parede + ' casa ' + casa };
+      }
+      var infoM = s.info(alvo);
+      var nx = a.x != null ? a.x : alvo.x;
+      var ny = a.y != null ? a.y : alvo.y;
+      var ndir = a.dir != null ? a.dir : alvo.dir;
+      if (!Number.isInteger(nx) || !Number.isInteger(ny))
+        throw recusa('x e y inteiros são obrigatórios');
+      // O que esta em cima vai junto (com troca dx/dy ao girar 90).
+      var emCima = d.moveis.filter(function (o) {
+        return o !== alvo && !o.lado && o.z > alvo.z &&
+          s.casas(infoM, alvo.x, alvo.y, alvo.dir).some(function (c) {
+            return s.casas(s.info(o), o.x, o.y, o.dir).some(function (k) {
+              return k[0] === c[0] && k[1] === c[1];
+            });
+          }) && o.z >= s.topo(alvo) - 0.001;
+      });
+      var grupo = [alvo].concat(emCima);
+      var girou90 = ((ndir - alvo.dir) % 4 + 4) % 4 === 2;
+      var destinos = grupo.map(function (o) {
+        var dx = o.x - alvo.x, dy = o.y - alvo.y;
+        if (girou90) { var tmp = dx; dx = dy; dy = tmp; }
+        return { o: o, x: nx + dx, y: ny + dy,
+          dir: o === alvo ? ndir : (o.dir + (ndir - alvo.dir) + 8) % 8,
+          dz: o.z - alvo.z };
+      });
+      var zBase = s.encaixe(infoM, nx, ny, ndir, grupo,
+        function (x, y) { return m.ocupada(x, y); });
+      if (zBase === null) {
+        if (emCima.length && (infoM.pisa || infoM.cat === 'rug'))
+          throw recusa('tire primeiro o que está em cima');
+        throw recusa('não cabe em ' + nx + ',' + ny + ': ' +
+          motivoNaoCabe(infoM, nx, ny, ndir, grupo));
+      }
+      destinos.forEach(function (dst) {
+        dst.o.x = dst.x; dst.o.y = dst.y; dst.o.dir = dst.dir;
+        dst.o.z = zBase + dst.dz;
+      });
+      ultimoMovelAgente = alvo;
+      return { mexeu: true, texto: 'moveu ' + nomeMovel(alvo) +
+        ' para ' + nx + ',' + ny + ' dir ' + ndir +
+        (emCima.length ? ' (levou ' + emCima.length + ' em cima junto)' : '') };
+    }
+    if (a.op === 'estado') {
+      var alvoE = acharMovelQuarto(a.id, apelidos);
+      if (!alvoE) throw recusa('não achei o móvel "' + a.id + '" no quarto');
+      if (/^wf_(trg|cnd|act|xtra|slc|var)_/.test(alvoE.classe) ||
+          s.info(alvoE).cat === 'teleport')
+        throw recusa('este móvel não muda de estado assim');
+      return visualPronto(alvoE.classe, mods).then(function (visE) {
+        if (visE && visE.estados && visE.estados.indexOf(a.estado) < 0)
+          throw recusa('este móvel só tem os estados ' +
+            visE.estados.slice(0, 12).join('/'));
+        if (!visE && a.estado)
+          throw recusa('não consegui baixar o desenho para conferir ' +
+            'os estados deste móvel neste ambiente');
+        alvoE.estado = a.estado;
+        return { mexeu: true, texto: nomeMovel(alvoE) +
+          ' agora está no estado ' + a.estado };
+      });
+    }
+    if (a.op === 'guardar') {
+      if (a.id === 'tudo') {
+        var todos = d.moveis.slice().sort(function (p, q) {
+          return (q.z || 0) - (p.z || 0);
+        });
+        var guardados = 0, recusados = [];
+        todos.forEach(function (mv2) {
+          try {
+            executarAcaoQuarto({ op: 'guardar', id: mv2.idMobi },
+              apelidos, mods, ag);
+            guardados++;
+          } catch (e) { recusados.push(nomeMovel(mv2)); }
+        });
+        return { mexeu: guardados > 0, texto: 'recolheu ' + guardados +
+          ' móvel(is) para o inventário do dono' +
+          (recusados.length ? '; ficaram: ' + recusados.join(', ') : '') };
+      }
+      var alvoG = acharMovelQuarto(a.id, apelidos);
+      if (!alvoG) throw recusa('não achei o móvel "' + a.id + '" no quarto');
+      if ((alvoG.bau && alvoG.bau.itens && alvoG.bau.itens.length) ||
+          (alvoG.presente && alvoG.presente.item) ||
+          alvoG.moedas)
+        throw recusa('"' + nomeMovel(alvoG) +
+          '" tem coisas dentro; o dono precisa esvaziar antes');
+      if (!alvoG.lado && s.emCima(alvoG))
+        throw recusa('tire primeiro o que está em cima de ' +
+          nomeMovel(alvoG));
+      d.moveis = d.moveis.filter(function (x) { return x !== alvoG; });
+      devolverAoInventario(alvoG, mods);
+      if (ultimoMovelAgente === alvoG) ultimoMovelAgente = null;
+      return { mexeu: true, texto: 'guardou ' + nomeMovel(alvoG) +
+        ' no inventário do dono' };
+    }
+    if (a.op === 'sala') {
+      var mudou = [];
+      if (a.nome != null) {
+        if (!String(a.nome).trim() || String(a.nome).length > 60)
+          throw recusa('nome da sala precisa ter de 1 a 60 caracteres');
+        d.nome = String(a.nome); mudou.push('nome');
+      }
+      if (a.desc != null) {
+        if (String(a.desc).length > 160)
+          throw recusa('desc passa de 160 caracteres');
+        d.desc = String(a.desc); mudou.push('desc');
+      }
+      if (a.piso != null) {
+        if (!/^#[0-9a-fA-F]{6}$/.test(a.piso))
+          throw recusa('piso precisa ser cor #rrggbb');
+        d.piso = Object.assign({}, d.piso, { cor: a.piso });
+        mudou.push('piso');
+      }
+      if (typeof a.xadrez === 'boolean') {
+        d.piso = Object.assign({}, d.piso, { xadrez: a.xadrez });
+        mudou.push('xadrez');
+      }
+      if (a.parede != null) {
+        if (!/^#[0-9a-fA-F]{6}$/.test(a.parede))
+          throw recusa('parede precisa ser cor #rrggbb');
+        d.parede = Object.assign({}, d.parede, { cor: a.parede });
+        mudou.push('parede');
+      }
+      if (typeof a.trama === 'boolean') {
+        d.parede = Object.assign({}, d.parede, { trama: a.trama });
+        mudou.push('trama');
+      }
+      if (!mudou.length) throw recusa('nada para mudar na sala');
+      return { mexeu: true, texto: 'sala atualizada: ' + mudou.join(', ') };
+    }
+    if (a.op === 'planta') {
+      var novaPlanta = a.planta;
+      if (typeof novaPlanta === 'string') {
+        if (!mods || !mods.sala.PLANTAS[novaPlanta])
+          throw recusa('planta desconhecida; prontas: ' +
+            (mods ? Object.keys(mods.sala.PLANTAS).join(', ') : ''));
+      } else if (novaPlanta && typeof novaPlanta === 'object') {
+        if (!Array.isArray(novaPlanta.porta) ||
+            novaPlanta.porta.some(function (v) {
+              return !Number.isInteger(v);
+            }))
+          throw recusa('porta precisa ser [x, y] inteiros');
+        if (novaPlanta.dirEntrada != null &&
+            [0, 2, 4, 6].indexOf(novaPlanta.dirEntrada) < 0)
+          throw recusa('dirEntrada só pode ser 0, 2, 4 ou 6');
+        if (novaPlanta.alturaParede != null &&
+            !(novaPlanta.alturaParede >= 0 &&
+              novaPlanta.alturaParede <= 10))
+          throw recusa('alturaParede precisa ficar entre 0 e 10');
+        var v = mods && mods.planta.validarPlanta(novaPlanta);
+        if (v && !v.ok) throw recusa(v.erro);
+      } else throw recusa('planta precisa ser nome pronto ou objeto');
+      var antigos = d.moveis.slice().sort(function (p, q) {
+        return (p.z || 0) - (q.z || 0);
+      });
+      d.planta = novaPlanta;
+      // Recria as regras da sala com a planta nova e reencaixa.
+      var SalaNova = mods && mods.sala.Sala;
+      if (SalaNova) m.sala = new SalaNova(d, s.catalogo);
+      s = m.sala;
+      var fora = [];
+      d.moveis = [];
+      antigos.forEach(function (mv3) {
+        if (mv3.lado || !s.catalogo.has(mv3.classe)) {
+          d.moveis.push(mv3); return;
+        }
+        var z3 = s.encaixe(s.info(mv3), mv3.x, mv3.y, mv3.dir, null,
+          function () { return false; });
+        if (z3 === null) { fora.push(mv3); return; }
+        mv3.z = z3; d.moveis.push(mv3);
+      });
+      fora.forEach(function (mv4) { devolverAoInventario(mv4, mods); });
+      return { mexeu: true, texto: 'planta trocada' +
+        (fora.length ? '; ' + fora.length +
+          ' móvel(is) não couberam e foram para o inventário' : '') };
+    }
+    if (a.op === 'configurar') {
+      var caixa = acharMovelQuarto(a.id, apelidos);
+      if (!caixa) throw recusa('não achei o móvel "' + a.id + '" no quarto');
+      if (!/^wf_(trg|cnd|act|xtra|slc|var)_/.test(caixa.classe))
+        throw recusa('só as caixas WIRED têm configuração');
+      var peca = mods && mods.wired.pecaDe(caixa.classe);
+      var campos = (peca && peca.campos) || [];
+      var porNome = {};
+      campos.forEach(function (c) { if (c.nome) porNome[c.nome] = c; });
+      var wiredNovo = Object.assign({}, caixa.wired || {});
+      var dadosW = a.wired || {};
+      Object.keys(dadosW).forEach(function (k) {
+        if (k === 'atraso') {
+          if (!(dadosW[k] >= 0 && dadosW[k] <= 10))
+            throw recusa('atraso precisa ficar entre 0 e 10 segundos');
+          wiredNovo[k] = dadosW[k]; return;
+        }
+        if (k === 'fonte') {
+          if (['escolhidos', 'gatilho', 'seletor', 'sinal', 'todos']
+              .indexOf(dadosW[k]) < 0) throw recusa('fonte inválida');
+          wiredNovo[k] = dadosW[k]; return;
+        }
+        if (k === 'fonteHabbo') {
+          if (['gatilho', 'seletor', 'sinal', 'todos']
+              .indexOf(dadosW[k]) < 0) throw recusa('fonteHabbo inválida');
+          wiredNovo[k] = dadosW[k]; return;
+        }
+        var campo = porNome[k];
+        if (!campo)
+          throw recusa('campo "' + k + '" não existe nesta caixa; campos: ' +
+            Object.keys(porNome).join(', '));
+        var erroCampo = validarCampoWired(campo, dadosW[k]);
+        if (erroCampo) throw recusa('campo "' + k + '": ' + erroCampo);
+        var valorCampo = dadosW[k];
+        // Campo de variavel/lista de variaveis guarda idWired da
+        // caixa alvo (motor/wired.js acharVariavel), nao o id curto
+        // que o agente conhece: resolve apelido/idMobi aqui.
+        var resolverVar = function (v) {
+          if (typeof v !== 'string' || !v) return v;
+          var alvoVar = acharMovelQuarto(v, apelidos);
+          if (alvoVar && /^wf_var_/.test(alvoVar.classe)) {
+            if (!alvoVar.idWired) alvoVar.idWired = uuidMobi();
+            return alvoVar.idWired;
+          }
+          return v;
+        };
+        if (campo.t === 'lista' && Array.isArray(valorCampo))
+          valorCampo = valorCampo.map(resolverVar);
+        else if (/variavel/i.test(k) || campo.t === 'variavel')
+          valorCampo = resolverVar(valorCampo);
+        wiredNovo[k] = valorCampo;
+      });
+      var ligarAlvos = function (lista, chave) {
+        if (!lista) return;
+        if (!Array.isArray(lista) || lista.length > (BC.MAX_ALVOS || 5))
+          throw recusa(chave + ' aceita no máximo 5 alvos');
+        wiredNovo[chave] = lista.map(function (idAlvo) {
+          var alvoW = acharMovelQuarto(idAlvo, apelidos);
+          if (!alvoW)
+            throw recusa('não achei o alvo "' + idAlvo + '" no quarto');
+          var ehCaixa = /^wf_(trg|cnd|act|xtra|slc|var)_/
+            .test(alvoW.classe);
+          if (peca && peca.caixas ? !ehCaixa
+              : (ehCaixa || alvoW.lado))
+            throw recusa('alvo "' + idAlvo + '" não serve para esta caixa');
+          if (!alvoW.idWired) alvoW.idWired = uuidMobi();
+          return alvoW.idWired;
+        });
+      };
+      ligarAlvos(a.alvos, 'ids');
+      ligarAlvos(a.alvos2, 'ids2');
+      if (peca && peca.foto && wiredNovo.ids) {
+        wiredNovo.fotos = {};
+        wiredNovo.ids.forEach(function (idW) {
+          var alvoF = d.moveis.find(function (x) {
+            return x.idWired === idW;
+          });
+          if (alvoF) wiredNovo.fotos[idW] = {
+            estado: alvoF.estado || 0, dir: alvoF.dir,
+            x: alvoF.x, y: alvoF.y, z: alvoF.z };
+        });
+      }
+      if (!caixa.idWired) caixa.idWired = uuidMobi();
+      caixa.wired = wiredNovo;
+      caixa.estado = 0;
+      return { mexeu: true, texto: 'configurou ' + nomeMovel(caixa) +
+        (a.alvos ? ' com ' + a.alvos.length + ' alvo(s)' : '') };
+    }
+    throw recusa('não conheço a ação "' + a.op +
+      '"; use buscar, colocar, mover, estado, guardar, sala, planta, configurar');
+  }
+  // Pedidos do aplicativo (pai) e do chat do jogo.
+  window.addEventListener('message', function (ev) {
+    var d = ev.data || {};
+    if (d.tipo === 'hotel-quarto-contexto') {
+      try {
+        ev.source.postMessage({ tipo: 'hotel-quarto-contexto-resposta',
+          id: d.id, contexto: contextoQuartoAgente() }, '*');
+      } catch (e) {}
+    } else if (d.tipo === 'hotel-quarto-executar') {
+      executarBlocoQuarto(d.texto || '', d.agente).then(function (r) {
+        try {
+          ev.source.postMessage({ tipo: 'hotel-quarto-resultado',
+            id: d.id, ok: r.ok, semBloco: !!r.semBloco,
+            fala: r.fala || '', resultado: r.resultado || '' }, '*');
+        } catch (e) {}
+      });
+    }
+  });
+
   window.agentesQuarto = {
     chamar: chamarAgente, sumir: sumirAgente, andar: andarAgente,
     construir: construirMovel, mover: moverMovelAgente,
@@ -3219,7 +4378,8 @@
     wired: abrirWiredAgente, foto: fotoQuartoAgente,
     capacete: capaceteAgente, pc: estacaoPcAgente,
     reuniao: reuniaoQuarto, comando: executarComandoAgente,
-    agentes: AGENTES_QUARTO
+    quarto: executarBlocoQuarto, contextoQuarto: contextoQuartoAgente,
+    descreverSala: descreverSalaQuarto, agentes: AGENTES_QUARTO
   };
 
 })();

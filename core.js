@@ -1136,7 +1136,7 @@
     openrouter: { id:'openrouter', nome:'OpenRouter', formato:'openai',
       servico:'openrouter.ai', ondePegar:'openrouter.ai/keys',
       urlChat:'https://openrouter.ai/api/v1/chat/completions',
-      modeloPadrao:'openai/gpt-4o-mini', raciocinio:true,
+      modeloPadrao:'openrouter/auto', raciocinio:true,
       nota:'Uma chave, muitos modelos: o nome do modelo leva a empresa na frente (ex.: openai/gpt-4o-mini, anthropic/claude-sonnet-4).' },
     'opencode-zen': { id:'opencode-zen', nome:'OpenCode Zen', formato:'openai',
       servico:'opencode.ai/zen', ondePegar:'opencode.ai/auth',
@@ -1601,10 +1601,11 @@
         desc:(origem === 'ia'
           ? 'Tarefa criada pelo próprio agente (liberdade ligada) a partir do objetivo: '
           : 'Proposta LOCAL do aplicativo (sem chave de IA, não foi uma IA que criou) a partir do objetivo: ') +
-          obj + '. Aguardando sua aprovação para começar.',
+          obj + (origem === 'ia' ? '. Liberdade ligada: já entra para executar.' : '. Aguardando sua aprovação para começar.'),
         agentId:a ? a.id : '', agentName:a ? a.name : '',
         status:'a fazer', mission:obj, created:Date.now(),
-        updatedAt:Date.now(), aguardandoAprovacao:true,
+        updatedAt:Date.now(),
+        aguardandoAprovacao:origem !== 'ia',
         origemLiberdade:origem === 'ia' ? 'ia' : 'proposta-local' };
     });
   }
@@ -1821,6 +1822,25 @@
         String(d.id || '') + ']' };
   }
 
+
+  /* ===== v3.99: protocolo [QUARTO] e fala limpa (@Bakeend) =====
+     construir.mjs: bloco [QUARTO] JSON executado pelo hotel, ate
+     15 etapas por pedido. agentes.mjs limparFala: sem link de
+     arquivo, sem marcas de formatacao e sem caminho de pasta na fala. */
+  var MAX_ETAPAS_QUARTO = 15;
+  function temBlocoQuarto(texto){
+    return /\[QUARTO\]/.test(String(texto || ''));
+  }
+  function falaSemBlocoQuarto(texto){
+    return String(texto || '')
+      .replace(/\[QUARTO\][\s\S]*?(?:\[\/QUARTO\]|$)/g, '').trim();
+  }
+  function limparFalaAgente(texto){
+    return String(texto || '')
+      .replace(/\[([^\]]+)\]\(file:[^)]*\)/g, '$1')
+      .replace(/\*\*/g, '').replace(/`/g, '').trim();
+  }
+
   var api = { PLATFORMS:PLATFORMS, ROLES:ROLES, roleLabel:roleLabel, uid:uid, activeAgents:activeAgents,
     agenteValido:agenteValido, restaurarAgentes:restaurarAgentes,
     deduplicarGemini:deduplicarGemini, ehPerfilOiDuplicado:ehPerfilOiDuplicado,
@@ -1900,7 +1920,11 @@
     gerarCodigoRecuperacao:gerarCodigoRecuperacao,
     normalizarCodigoRecuperacao:normalizarCodigoRecuperacao,
     valorMobiCreditoHotel:valorMobiCreditoHotel,
-    precoCatalogoHotel:precoCatalogoHotel };
+    precoCatalogoHotel:precoCatalogoHotel,
+    MAX_ETAPAS_QUARTO:MAX_ETAPAS_QUARTO,
+    temBlocoQuarto:temBlocoQuarto,
+    falaSemBlocoQuarto:falaSemBlocoQuarto,
+    limparFalaAgente:limparFalaAgente };
   global.AgentesCore = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
