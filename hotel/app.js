@@ -47,7 +47,14 @@ function avisar(texto, ms = 3000) {
 function montar(nome, planta, piso, parede, itens) {
     const s = { nome, planta, piso: { cor: piso, xadrez: false }, parede: { cor: parede }, moveis: [] }, regras = new Sala(s, catalogo);
     for (const [classe, x, y, dir = 0, extras] of itens) {
-        const info = catalogo.get(classe), z = info ? regras.encaixe(info, x, y, dir) : null;
+        const info = catalogo.get(classe);
+        // Peça de parede (cartaz, luz) entra pelo lado/linha/pos/alt,
+        // como o motor guarda item de parede; o resto encaixa no chão.
+        if (info?.parede && extras?.lado) {
+            s.moveis.push({ classe, dir: extras.lado === 'e' ? 2 : 4, estado: 0, ...extras });
+            continue;
+        }
+        const z = info ? regras.encaixe(info, x, y, dir) : null;
         if (z !== null) s.moveis.push({ classe, x, y, z, dir, estado: 0, ...extras });
     }
     return s;
@@ -325,9 +332,19 @@ function mostrarMovel(m) {
     $('#movel h2').after($('#vitrine')); $('#cartao').hidden = true; $('#vitrine').hidden = false; expor(m.classe, {});
     const i = catalogo.get(m.classe), v = motor.visual(m.classe);
     const tele = i.cat === 'teleport', par = acharPar(estado.salas, m), especial = wired.ehEspecial(m);
-    $('#movel h2').textContent = i.nome; $('#movel .cartao > p').textContent = !tele ? i.desc : par ? `Leva para: ${par.sala === estado.atual ? 'esta sala' : estado.salas[par.sala].nome}` : 'O par deste teleporte está no inventário.';
-    $('[data-acao=usar]').textContent = ehWired(m) || especial ? 'Configurar' : wired.ehHighscore(m) ? 'Ver recordes' : wired.ehRoda(m) ? 'Girar roda' : 'Usar';
-    $('[data-acao=usar]').disabled = !ehWired(m) && !especial && !wired.ehHighscore(m) && !wired.ehRoda(m) && !ehRelogio(m) && (!v || wired.ehPlacar(m) || !tele && v.estados.length < 2);
+    // Bilheteria do Cinema Aurora: cabine e balcão entregam o bilhete,
+    // cartaz escolhe o filme. Só nesta sala pública.
+    const noCinema = salaAtualObj?.id === 'pub-cinema';
+    const bilheteria = noCinema && ['cine_ticket_booth', 'exe_bardesk'].includes(m.classe);
+    const cartaz = noCinema && m.classe.startsWith('cine_pstr_');
+    $('#movel h2').textContent = bilheteria ? 'Bilheteria' : i.nome;
+    $('#movel .cartao > p').textContent = bilheteria
+        ? 'Pegue aqui o bilhete simulado da próxima sessão, sem cobrança. Escolha o filme clicando num cartaz.'
+        : cartaz ? `Cartaz do filme ${i.nome}. Use para escolher este filme no bilhete.`
+        : !tele ? i.desc : par ? `Leva para: ${par.sala === estado.atual ? 'esta sala' : estado.salas[par.sala].nome}` : 'O par deste teleporte está no inventário.';
+    $('[data-acao=usar]').textContent = bilheteria ? 'Pegar bilhete' : cartaz ? 'Escolher filme'
+        : ehWired(m) || especial ? 'Configurar' : wired.ehHighscore(m) ? 'Ver recordes' : wired.ehRoda(m) ? 'Girar roda' : 'Usar';
+    $('[data-acao=usar]').disabled = !bilheteria && !cartaz && !ehWired(m) && !especial && !wired.ehHighscore(m) && !wired.ehRoda(m) && !ehRelogio(m) && (!v || wired.ehPlacar(m) || !tele && v.estados.length < 2);
     const podeEditar = ehDonoSala();
     $('[data-acao=girar]').disabled = !podeEditar || !v || v.direcoes.length < 2 || !!m.lado;
     $('[data-acao=mover]').disabled = !podeEditar;
@@ -340,6 +357,26 @@ function mostrarMovel(m) {
 
 async function usar(m, tag) {
     if (motor.marcados) return;
+    // Bilheteria do Cinema Aurora: cartaz escolhe o filme; cabine e
+    // balcão entregam o bilhete simulado da próxima sessão (sem
+    // cobrança fingida), andando até a ponta do balcão.
+    if (salaAtualObj?.id === 'pub-cinema' && m.classe.startsWith('cine_pstr_')) {
+        estado.filmeCinema = catalogo.get(m.classe).nome;
+        salvar();
+        return avisar(`Filme escolhido: ${estado.filmeCinema}. Pegue o bilhete na bilheteria, atrás da última fileira.`, 6000);
+    }
+    if (salaAtualObj?.id === 'pub-cinema' && ['cine_ticket_booth', 'exe_bardesk'].includes(m.classe)) {
+        const cabines = salaAtualObj.moveis.filter(x => x.classe === 'cine_ticket_booth');
+        const alvo = cabines.sort((a, b) => b.x - a.x)[0] ?? m;
+        if (!await chegarPerto(alvo)) return avisar('Não consegui chegar à bilheteria. Siga a fila de cordas no fundo da sala.', 6000);
+        const filme = estado.filmeCinema || 'Kill Bobba';
+        const sessao = new Date(Date.now() + 3600e3);
+        sessao.setMinutes(0, 0, 0);
+        const hora = sessao.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+        estado.bilheteCinema = { filme, sessao: sessao.toISOString(), compradoEm: new Date().toISOString(), simulado: true };
+        salvar();
+        return avisar(`Bilhete simulado: ${filme}, sessão das ${hora}, Cinema Aurora. Sem cobrança; sente-se numa fileira para a sessão.`, 9000);
+    }
     if (ehWired(m)) return wired.configurar(m);
     if (wired.ehEspecial(m)) return wired.configurarEspecial(m);
     if (!wired.podeUsar(m)) return wired.disparar({ tipo: 'usado', mobi: m });
