@@ -405,7 +405,6 @@ function viewContas(){
   var contagem = C.contagemPlataformas(S.agents);
   var h = header();
   h += '<div class="actions"><button class="btn-lime" onclick="agentModal(null)">+ Adicionar agente</button>'+
-    '<button class="btn" onclick="equipePronta()">Montar equipe pronta</button>'+
     '<button class="btn" onclick="broadcastModal()">Missão para todos</button>'+
     '<button class="btn" onclick="guestEnterModal()">Entrar como convidado</button></div>';
   if (agentesDuplicadosRemovidos.length)
@@ -2861,7 +2860,7 @@ function filtrarAjustes(termo){
 }
 function viewAjustes(){
   var k = S.settings.keys, md = S.settings.models, tm = S.settings.team;
-  var versaoApp = '4.01';
+  var versaoApp = '4.02';
   try { if (window.Android && Android.versaoOta) versaoApp = Android.versaoOta() || versaoApp; } catch(e) {}
   var h = header();
   h += '<div class="ajustes-busca">'+ic('lupa')+'<input id="buscaAjustes" aria-label="Pesquisar nos ajustes" placeholder="Pesquisar nos ajustes" oninput="filtrarAjustes(this.value)"></div>';
