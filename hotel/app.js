@@ -1077,7 +1077,7 @@ function renderizarGuardaRoupa() {
 
 // ---------- Navegador de salas
 
-const CATEGORIAS = ['Bate-papo', 'Festas', 'Jogos', 'Casas', 'Construção e decoração', 'Outras'];
+const CATEGORIAS = ['Cinema', 'Bate-papo', 'Festas', 'Jogos', 'Casas', 'Construção e decoração', 'Outras'];
 const categoriaDe = s => CATEGORIAS.includes(s.categoria) ? s.categoria : 'Outras';
 let abaSalas = 'todos';
 let estadoRedeSalas = { lotacao: {} };
@@ -1154,7 +1154,8 @@ function listarSalas() {
 }
 function renderizarSalas() {
     const texto = $('#busca-salas').value.trim(), tudo = texto ? acharSalas(todasSalas(), 'tudo', texto) : todasSalas();
-    const lista = tudo.filter({ meus: minha, favoritos: s => s.favorita, publicos: s => s.publica }[abaSalas] ?? (() => true)).sort((a, b) => gente(b) - gente(a) || minha(b) - minha(a));
+    const destaqueCinema = s => s.id === 'pub-bilheteria' ? 0 : s.id === 'pub-cinema' ? 1 : 2;
+    const lista = tudo.filter({ meus: minha, favoritos: s => s.favorita, publicos: s => s.publica }[abaSalas] ?? (() => true)).sort((a, b) => destaqueCinema(a) - destaqueCinema(b) || gente(b) - gente(a) || minha(b) - minha(a)); // v4.22: Bilheteria/Cinema no topo do site e do app
     $$('#abas button').forEach(b => b.setAttribute('aria-pressed', b.dataset.aba === abaSalas));
     $('#secoes').replaceChildren(...lista.map(linhaDaSala), ...(lista.length ? [] : [novo('p', { textContent: texto ? 'Nenhum quarto encontrado.'
         : { meus: 'Você ainda não tem quarto. Crie o primeiro.', favoritos: 'Clique na estrela de um quarto para guardá-lo aqui.' }[abaSalas] ?? 'Nenhum quarto encontrado.' })]));
