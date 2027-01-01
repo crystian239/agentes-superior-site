@@ -139,14 +139,64 @@ const salasPublicas = SALAS_PUBLICAS.map(p => Object.assign(montar(p.nome, p.pla
 let salasRedeCache = [];
 const todasSalas = () => {
     const idsLocais = new Set(estado.salas.map(s => s.id));
-    const remotas = salasRedeCache.filter(s => s.id && !idsLocais.has(s.id)).map(s => ({ ...s, remota: true }));
+    const idsPublicas = new Set(salasPublicas.map(s => s.id));
+    const remotas = salasRedeCache.filter(s => s.id && !idsLocais.has(s.id) && !idsPublicas.has(s.id)).map(s => ({ ...s, remota: true }));
     return [...estado.salas, ...remotas, ...salasPublicas];
 };
 let salaAtualObj = null;
-const ehDonoSala = () => !salaAtualObj?.publica && (!salaAtualObj?.donoId || salaAtualObj.donoId === estado.donoId);
+// v4.15: quem pode mexer nos moveis. Quarto proprio (da conta, mesmo
+// com donoId velho de outro aparelho) sempre pode; quarto de outra
+// pessoa (remoto, donoId diferente) continua bloqueado. Sala publica
+// (Cinema, Bilheteria, Recepcao...) era o bloqueio que o dono via:
+// ehDonoSala excluia publica, entao girar/mover/guardar nasciam
+// desativados. Agora o aplicativo pai diz o papel na mensagem do
+// cadastro (dono, ou convidado com a permissao "editar a cidade");
+// sem esse papel (hotel aberto sozinho, convidado sem permissao)
+// a sala publica continua trancada para nao liberar movel alheio.
+const papelHotel = () => window.__hotelPapel || null;
+function podeEditarPublicas() {
+    const papel = papelHotel();
+    if (papel) return !!papel.podeEditarPublicas;
+    // Mesma origem (site): o pai expoe guestSession; outra origem
+    // (APK hotel.local) lanca e vale so a mensagem do cadastro.
+    try {
+        if (parent === window || !parent.contatosHotel) return false;
+        if (!parent.guestSession) return true;
+        const g = parent.guestSession;
+        return !g.revogado && g.ligado !== false &&
+            (!g.expiraEm || +g.expiraEm > Date.now()) &&
+            !!(g.permissoes && g.permissoes.editar_cidade);
+    } catch { return false; }
+}
+const ehDonoSala = () => {
+    const sala = salaAtualObj;
+    if (!sala || sala.publica) return false;
+    if (!sala.remota && estado.salas.some(x => x === sala || (x.id && x.id === sala.id))) return true;
+    return !sala.donoId || sala.donoId === estado.donoId;
+};
+const podeEditarMoveis = () => ehDonoSala() ||
+    (!!salaAtualObj?.publica && podeEditarPublicas());
+// Edicao do dono numa sala publica fica guardada (conta + sala na
+// rede) e volta ao reabrir, em vez de remontar do arquivo oficial.
+function aplicarPublicasEditadas() {
+    const editadas = estado.publicasEditadas || {};
+    for (const sala of salasPublicas) {
+        const salva = editadas[sala.id];
+        if (salva && Array.isArray(salva.moveis))
+            sala.moveis = arrumarSala({ moveis: JSON.parse(JSON.stringify(salva.moveis)) }).moveis;
+    }
+}
+aplicarPublicasEditadas();
 let conta, rede;
 
 function salvar() {
+    if (salaAtualObj?.publica && podeEditarMoveis()) {
+        estado.publicasEditadas ??= {};
+        estado.publicasEditadas[salaAtualObj.id] = {
+            moveis: JSON.parse(JSON.stringify(salaAtualObj.moveis)), atualizadoEm: Date.now(),
+        };
+        rede?.salvarSalaRede?.(salaAtualObj);
+    }
     conta?.salvarNaConta?.();
     if (salaAtualObj && ehDonoSala() && !salaAtualObj.remota && conta?.contaAtual) {
         salaAtualObj.donoId = estado.donoId;
@@ -154,6 +204,12 @@ function salvar() {
         rede?.salvarSalaRede?.(salaAtualObj);
     }
 }
+// Papel chegou/mudou (cadastro do pai): destranca ou tranca na hora
+// o cartao aberto, sem precisar sair e voltar ao quarto.
+addEventListener('hotel-papel', () => {
+    mostrarTitulo();
+    if (motor.selecionado) mostrarMovel(motor.selecionado);
+});
 
 // ---------- Motor
 
@@ -184,7 +240,7 @@ const motor = new Motor($('#cena'), figurino, dancas, {
     atalho: (acao, mobi) => acoes[acao](mobi),
     falha: classe => avisar(`${catalogo.get(classe)?.nome ?? classe} não tem desenho disponível.`),
     colocado: (g, lugar) => {
-        if (!ehDonoSala()) { motor.cancelar(); return avisar('Apenas o dono pode editar esta sala.'); }
+        if (!podeEditarMoveis()) { motor.cancelar(); return avisar('Apenas o dono pode editar os móveis desta sala.'); }
         const { moveis } = motor.sala.dados, tirado = !g.movel && tirar(estado.inventario, g.item.classe);
         if (g.movel) {
             Object.assign(g.movel, lugar);
@@ -320,7 +376,7 @@ function mostrarTitulo() {
     $('#titulo strong').textContent = dados.nome;
     const meu = ehDonoSala();
     $('#configurar').hidden = !meu;
-    $('#dono').textContent = meu ? '' : dados.publica ? 'Espaço público' : `de ${dados.donoNome || 'jogador'}`;
+    $('#dono').textContent = meu ? '' : dados.publica ? (podeEditarPublicas() ? 'Espaço público · você pode editar os móveis' : 'Espaço público') : `de ${dados.donoNome || 'jogador'}`;
 }
 
 // ---------- Móvel selecionado
@@ -360,10 +416,23 @@ function mostrarMovel(m) {
     $('[data-acao=usar]').textContent = bilheteria ? 'Pegar bilhete' : cartaz ? 'Escolher filme' : catraca ? 'Passar na catraca' : tele && par ? `Passar para ${par.salaObj.nome}`
         : ehWired(m) || especial ? 'Configurar' : wired.ehHighscore(m) ? 'Ver recordes' : wired.ehRoda(m) ? 'Girar roda' : 'Usar';
     $('[data-acao=usar]').disabled = !bilheteria && !cartaz && !catraca && !(tele && par) && !ehWired(m) && !especial && !wired.ehHighscore(m) && !wired.ehRoda(m) && !ehRelogio(m) && (!v || wired.ehPlacar(m) || !tele && v.estados.length < 2);
-    const podeEditar = ehDonoSala();
-    $('[data-acao=girar]').disabled = !podeEditar || !v || v.direcoes.length < 2 || !!m.lado;
+    const podeEditar = podeEditarMoveis();
+    // Sem o desenho carregado (site, CDN sem CORS) girar nao pode
+    // nascer bloqueado: a acao gira pela planta da peca. So bloqueia
+    // de verdade item de parede ou peca de uma direcao so.
+    $('[data-acao=girar]').disabled = !podeEditar || !!m.lado || (!!v && v.direcoes.length < 2);
     $('[data-acao=mover]').disabled = !podeEditar;
     $('[data-acao=guardar]').disabled = !podeEditar;
+    // Motivo do bloqueio no proprio cartao (pergunta do dono v4.15):
+    // sem isso o botao cinza nao dizia se era permissao ou a peca.
+    const motivo = !podeEditar
+        ? (salaAtualObj?.publica
+            ? ' Girar, mover e guardar estão bloqueados aqui: espaço público só o dono do hotel (ou convidado com a permissão “editar a cidade”) pode editar.'
+            : ' Girar, mover e guardar estão bloqueados: este quarto é de outra pessoa.')
+        : m.lado ? ' Item de parede não gira; dá para mover pela parede e guardar.'
+        : (v && v.direcoes.length < 2) ? ' Esta peça só tem uma direção, por isso girar fica bloqueado; mover e guardar funcionam.'
+        : '';
+    if (motivo) $('#movel .cartao > p').textContent += motivo;
     $('#movel .acoes').querySelectorAll('.wired-ctx').forEach(b => b.remove());
     for (const item of wired.itensMenuContexto('mobi')) {
         $('#movel .acoes').append(novo('button', { type: 'button', className: 'wired-ctx', textContent: item.rotulo, onclick: () => wired.clicarMenuContexto(item, m) }));
@@ -592,16 +661,29 @@ function voarAoInventario(m, atraso = 0) {
 const acoes = {
     usar,
     girar: m => {
-        if (!ehDonoSala()) return avisar('Apenas o dono pode editar esta sala.');
-        if (motor.girar(m)) { salvar(); rede?.enviarSalaOp('girar', { movelId: m.idMobi, movel: m, dir: m.dir, z: m.z }); }
-        else avisar('Não dá para girar aqui.');
+        if (!podeEditarMoveis()) return avisar('Apenas o dono pode editar os móveis desta sala.');
+        if (motor.girar(m)) { salvar(); rede?.enviarSalaOp('girar', { movelId: m.idMobi, movel: m, dir: m.dir, z: m.z }); return; }
+        // Desenho nao carregou (site): gira pela planta da peca,
+        // conferindo encaixe/parede/movel em cima igual ao motor.
+        if (!m.lado && !motor.temAlgoEmCima(m)) {
+            const info = catalogo.get(m.classe);
+            for (const dir of [0, 2, 4, 6].map(d => (m.dir + 2 + d) % 8)) {
+                const z = motor.sala.encaixe(info, m.x, m.y, dir, m, (x, y) => motor.ocupada(x, y));
+                if (z !== null) {
+                    Object.assign(m, { dir, z }); motor.assentar(); salvar();
+                    rede?.enviarSalaOp('girar', { movelId: m.idMobi, movel: m, dir: m.dir, z: m.z });
+                    return;
+                }
+            }
+        }
+        avisar('Não dá para girar aqui.');
     },
     mover: m => {
-        if (!ehDonoSala()) return avisar('Apenas o dono pode editar esta sala.');
+        if (!podeEditarMoveis()) return avisar('Apenas o dono pode editar os móveis desta sala.');
         return motor.temAlgoEmCima(m) ? avisar('Tire primeiro o que está em cima.') : motor.colocar(m, catalogo.get(m.classe), m);
     },
     guardar: m => {
-        if (!ehDonoSala()) return avisar('Apenas o dono pode editar esta sala.');
+        if (!podeEditarMoveis()) return avisar('Apenas o dono pode editar os móveis desta sala.');
         if (motor.temAlgoEmCima(m)) return avisar('Tire primeiro o que está em cima.');
         const l = motor.sala.dados.moveis;
         rede?.enviarSalaOp('guardar', { movelId: m.idMobi, movel: m });
@@ -611,6 +693,8 @@ const acoes = {
 };
 
 function recolherTudo() {
+    if (salaAtualObj?.publica)
+        return avisar('Espaço público não recolhe tudo de uma vez; guarde um móvel por vez no cartão dele.');
     if (!ehDonoSala()) return avisar('Apenas o dono pode recolher os móveis desta sala.');
     const l = motor.sala.dados.moveis;
     if (!l.length) return avisar('Não há móveis nesta sala.');
@@ -1004,7 +1088,19 @@ async function atualizarEstadoSalas() {
         rede?.buscarSalasRede?.().catch(() => []) ?? [],
     ]);
     if (r) estadoRedeSalas = r;
-    if (Array.isArray(listaRede)) salasRedeCache = listaRede;
+    if (Array.isArray(listaRede)) {
+        salasRedeCache = listaRede;
+        // Sala publica editada pelo dono em outro aparelho: aplica
+        // os moveis salvos na copia oficial, sem duplicar na lista.
+        for (const remota of listaRede) {
+            const publica = salasPublicas.find(x => x.id === remota.id);
+            if (!publica || !Array.isArray(remota.moveis)) continue;
+            const local = estado.publicasEditadas?.[publica.id]?.atualizadoEm || 0;
+            if ((remota._atualizadoEm || 0) < local) continue;
+            if (publica === salaAtualObj) continue;   // nao troca debaixo de quem esta dentro
+            publica.moveis = arrumarSala({ moveis: JSON.parse(JSON.stringify(remota.moveis)) }).moveis;
+        }
+    }
 }
 
 // Desenho pequeno da planta, na cor do piso.
@@ -1354,6 +1450,7 @@ conta = ligarConta({
         const salas = minhas.length ? minhas : inicial().salas.map(s => ({ ...s, id: crypto.randomUUID() }));
         Object.assign(estado, daConta, { salas, atual: 0 });
         estado.salas.forEach(arrumarSala);
+        aplicarPublicasEditadas();
         estado.pares = maiorPar();
         eu.nome = estado.nome; eu.figura = estado.figura; eu.lema = estado.lema || '';
         document.body.classList.remove('sem-conta'); $('#vista-hotel').hidden = true; abrirPainel(null);
