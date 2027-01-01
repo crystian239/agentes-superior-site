@@ -1490,6 +1490,70 @@
     };
   }
 
+  // v4.08 (print 01/01 03:02): o Muse Principal/Gerente nao precisa
+  // de chave de provedor para responder no Hotel: o pedido entra na
+  // Sala e a verificacao do Gerente (a cada 1 minuto) responde la;
+  // o aplicativo leva essa resposta de volta ao balao do boneco.
+  // Outros agentes sem chave continuam so com o aviso honesto.
+  function ehGerenteSala(agente){
+    if (!agente) return false;
+    if (String(agente.id || agente.agentId || agente.agente_id || '') ===
+        'muse-principal') return true;
+    var nome = nomeNormalizado(agente.name || agente.agentName ||
+      agente.autor_nome || '');
+    var funcao = nomeNormalizado(agente.role || agente.funcao || '');
+    return nome === 'muse principal' || nome === 'gerente' ||
+      funcao === 'gerente';
+  }
+  // Liga a resposta do Gerente na Sala ao pedido do Hotel que esta
+  // aguardando: marca [hotel-agente:ID] manda; sem marca, vale a
+  // primeira resposta dele depois do pedido mais antigo aguardando.
+  function respostaGerenteHotel(mensagem, tarefas){
+    if (!mensagem || mensagem.from === 'owner' ||
+        mensagem.from === 'system' || !mensagem.text) return null;
+    if (!ehGerenteSala(mensagem)) return null;
+    var texto = String(mensagem.text);
+    var marca = texto.match(/\[hotel-agente:([^\]]+)\]/);
+    var aguardando = (tarefas || []).filter(function(t){
+      return t && t.hotelPedidoId && t.hotelAguardandoGerente &&
+        !t.hotelRespondidoEm; });
+    var tarefa = null;
+    if (marca)
+      tarefa = aguardando.find(function(t){
+        return String(t.hotelPedidoId) === marca[1]; }) || null;
+    if (!tarefa && !marca) {
+      var quando = mensagem.time || 0;
+      tarefa = aguardando.filter(function(t){
+        return !quando || quando >= (t.created || 0) - 60000;
+      }).sort(function(x, y){
+        return (x.created || 0) - (y.created || 0); })[0] || null;
+    }
+    if (!tarefa) return null;
+    var limpo = texto.replace(/\s*\[hotel-agente:[^\]]+\]/g, '').trim();
+    return limpo ? { tarefa:tarefa, texto:limpo } : null;
+  }
+  // Presenca real do Gerente vira balao no Hotel so enquanto fresca
+  // (a verificacao publica lendo/processando/respondendo de verdade;
+  // sem anuncio recente, nenhum balao e inventado).
+  function presencaGerenteHotel(linha, agora){
+    if (!linha || String(linha.agente_id || '') !== 'muse-principal')
+      return null;
+    var visto = typeof linha.visto_em === 'number' ? linha.visto_em
+      : Date.parse(linha.visto_em || '');
+    if (!visto || (agora || Date.now()) - visto > 90000) return null;
+    var status = String(linha.status || '').toLowerCase();
+    if (status === 'lendo')
+      return 'Estou lendo seu pedido na Sala da Equipe…';
+    if (status === 'processando')
+      return 'Estou processando seu pedido na Sala da Equipe…';
+    if (status === 'respondendo')
+      return 'Estou escrevendo a resposta na Sala da Equipe…';
+    if (status === 'trabalhando')
+      return 'Estou trabalhando nisso: ' +
+        String(linha.atividade || 'na Sala da Equipe') + '…';
+    return null;
+  }
+
   // Mensageiro: conversa direta com um agente. A mensagem viaja na
   // mesma Sala (sala_mensagens) com marca [direta:ID] no fim; a tela
   // geral esconde a marca e a conversa direta mostra so a dela.
@@ -2365,6 +2429,9 @@
     kanbanAgrupar:kanbanAgrupar, kanbanVizinhas:kanbanVizinhas,
     agentePorMencao:agentePorMencao, responsavelHotel:responsavelHotel,
     pedidoHotelParaSala:pedidoHotelParaSala,
+    ehGerenteSala:ehGerenteSala,
+    respostaGerenteHotel:respostaGerenteHotel,
+    presencaGerenteHotel:presencaGerenteHotel,
     marcarDireta:marcarDireta, diretaDeMensagem:diretaDeMensagem,
     conversaDireta:conversaDireta,
     PROVEDORES_API:PROVEDORES_API,
