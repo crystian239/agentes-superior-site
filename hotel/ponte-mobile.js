@@ -1038,11 +1038,15 @@
   // ---- salas persistidas: listar apos sair/voltar, de qualquer um
   function persistirSala(sala) {
     var copia = salaParaNuvem(sala);
+    // v4.15: sala publica editada pelo dono salva com dono fixo,
+    // para a edicao valer no APK e no site (meuId muda por aparelho
+    // e a funcao do banco so atualiza a linha do mesmo dono).
+    var donoSala = copia.publica ? 'publica-dono' : meuId;
     salasRedeCache[copia.id] = copia;
     return sondarPersistencia().then(function (modo) {
       if (modo === 'tabelas')
         return rpc('hotel_salvar_sala', { p_id: copia.id,
-          p_dono_id: meuId, p_nome: copia.nome || 'Sala',
+          p_dono_id: donoSala, p_nome: copia.nome || 'Sala',
           p_dados: copia });
       if (modo === 'storage')
         return storageGravar('salas/' +
@@ -5326,6 +5330,13 @@
     if (ev.source !== parent || !origemPaiOk) return;
     var d = ev.data || {};
     if (d.tipo === 'hotel-agentes-cadastro') {
+      // v4.15: papel de quem esta no aplicativo pai (dono ou
+      // convidado). E ele que destranca girar/mover/guardar nas
+      // salas publicas; sem papel, publica continua trancada.
+      if (d.papel) {
+        window.__hotelPapel = d.papel;
+        try { dispatchEvent(new CustomEvent('hotel-papel')); } catch (e) {}
+      }
       definirAgentesCadastrados(d.agentes || []);
     } else if (d.tipo === 'hotel-agente-resposta') {
       // v4.07: resposta real do provedor (ou aviso honesto sem
