@@ -334,9 +334,13 @@ function agenteCadastradoPorId(id){
 }
 var baloesHotelPendentes = [];
 function presencaParaHotel(){
-  var saida = {};
+  var saida = {}, vistosNome = {};
   Object.keys(S.presence || {}).forEach(function(id){
     if ((S.agentesRemovidos || []).indexOf(id) >= 0) return;
+    // v4.09: presenca gravada com identificador antigo ja unificado
+    // nao volta como segundo boneco; vale a do cadastro que ficou.
+    if ((S.identidadesUnificadas || {})[id] &&
+        agentById(S.identidadesUnificadas[id])) return;
     var linha = Object.assign({}, S.presence[id]);
     if (!linha.autor_nome || !linha.funcao) {
       for (var i = (S.messages || []).length - 1; i >= 0; i--) {
@@ -348,6 +352,18 @@ function presencaParaHotel(){
         }
       }
     }
+    // v4.09: duas linhas de presenca do mesmo agente (ids/grafias
+    // diferentes) viram uma so, a mais recente.
+    var chave = C.chaveNomeAgente(linha.autor_nome || id);
+    var anterior = vistosNome[chave];
+    if (anterior) {
+      var tNovo = Date.parse(linha.visto_em) || linha.visto_em || 0;
+      var tVelho = Date.parse(saida[anterior].visto_em) ||
+        saida[anterior].visto_em || 0;
+      if (tNovo <= tVelho) return;
+      delete saida[anterior];
+    }
+    vistosNome[chave] = id;
     saida[id] = linha;
   });
   return saida;
@@ -394,7 +410,9 @@ function aplicarDeduplicacaoAgentes(){
 }
 function enviarCadastroAgentesHotel(){
   aplicarUnificacaoGerente();
-  aplicarDeduplicacaoAgentes();
+  // v4.09: limpeza de duplicados grava na hora, para a copia de
+  // seguranca nao restaurar os repetidos na proxima abertura.
+  if (aplicarDeduplicacaoAgentes().mudou) save();
   var fr = document.getElementById('hotelFrame');
   if (!fr || !fr.contentWindow) return;
   fr.contentWindow.postMessage({ tipo:'hotel-agentes-cadastro',
@@ -3023,7 +3041,7 @@ function filtrarAjustes(termo){
 }
 function viewAjustes(){
   var k = S.settings.keys, md = S.settings.models, tm = S.settings.team;
-  var versaoApp = '4.08';
+  var versaoApp = '4.09';
   try { if (window.Android && Android.versaoOta) versaoApp = Android.versaoOta() || versaoApp; } catch(e) {}
   var h = header();
   h += '<div class="ajustes-busca">'+ic('lupa')+'<input id="buscaAjustes" aria-label="Pesquisar nos ajustes" placeholder="Pesquisar nos ajustes" oninput="filtrarAjustes(this.value)"></div>';
@@ -4535,6 +4553,28 @@ function mergePresence(rows){
     if (r && (S.identidadesUnificadas || {})[r.agente_id])
       r = Object.assign({}, r, {
         agente_id:S.identidadesUnificadas[r.agente_id] });
+    // v4.09: presenca que chega de outro aparelho/aba com id novo
+    // mas nome/funcao de um cadastro que ja existe cai no cadastro
+    // certo; nao nasce presenca (nem boneco) duplicada.
+    if (r && r.agente_id && r.agente_id !== 'dono' &&
+        !agentById(r.agente_id)) {
+      var nomeLinha = C.nomePresencaAgente(r, S.agents,
+        S.settings.team.participantes || []);
+      var mesmo = (S.agents || []).find(function(a){
+        return a && a.name &&
+          C.chaveNomeAgente(a.name) === C.chaveNomeAgente(nomeLinha) &&
+          (!r.funcao || !a.role ||
+           C.chaveIdentidadeAgente(a.name, a.role) ===
+             C.chaveIdentidadeAgente(nomeLinha, r.funcao) ||
+           C.chaveNomeAgente(a.name) === 'gerente');
+      });
+      if (mesmo) {
+        if (!S.identidadesUnificadas) S.identidadesUnificadas = {};
+        S.identidadesUnificadas[r.agente_id] = mesmo.id;
+        delete S.presence[r.agente_id];
+        r = Object.assign({}, r, { agente_id:mesmo.id });
+      }
+    }
     // v3.76: presenca antiga do perfil "Oi" duplicado nao volta pela
     // sala; quem responde e o Gemini Pesquisador e apoio.
     if ((S.agentesRemovidos || []).indexOf(r.agente_id) >= 0) return;
