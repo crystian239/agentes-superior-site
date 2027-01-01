@@ -84,6 +84,7 @@
       'object-fit:contain}' +
       '#fala{gap:3px;min-width:0}' +
       '#fala input{flex:1 1 0;min-width:40px}' +
+      '#fala button{flex:none;height:44px;padding:0 10px}' +
       // v3.92: print 30/12 00:09 -- Catalogo/Inventario viraram
       // texto sobreposto cortado (icone nao carregou e o jogo
       // caiu no nome de reserva). Icones exatos agora vem do
