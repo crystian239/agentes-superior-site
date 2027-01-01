@@ -416,6 +416,12 @@ function enviarCadastroAgentesHotel(){
   var fr = document.getElementById('hotelFrame');
   if (!fr || !fr.contentWindow) return;
   fr.contentWindow.postMessage({ tipo:'hotel-agentes-cadastro',
+    // v4.15: papel no hotel. Dono edita os moveis das salas
+    // publicas (Cinema, Bilheteria...); convidado so com a
+    // permissao "editar a cidade" que o dono liberou.
+    papel:{ dono:!guestSession,
+      podeEditarPublicas:!guestSession ||
+        C.guestCan(guestSessionGuest(), 'editar_cidade') },
     agentes:C.agentesParaHotel(S.agents,
       S.settings.team.participantes || [],
       presencaParaHotel()).map(function(a){
@@ -3041,7 +3047,7 @@ function filtrarAjustes(termo){
 }
 function viewAjustes(){
   var k = S.settings.keys, md = S.settings.models, tm = S.settings.team;
-  var versaoApp = '4.14';
+  var versaoApp = '4.15';
   try { if (window.Android && Android.versaoOta) versaoApp = Android.versaoOta() || versaoApp; } catch(e) {}
   var h = header();
   h += '<div class="ajustes-busca">'+ic('lupa')+'<input id="buscaAjustes" aria-label="Pesquisar nos ajustes" placeholder="Pesquisar nos ajustes" oninput="filtrarAjustes(this.value)"></div>';
