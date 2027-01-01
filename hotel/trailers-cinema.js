@@ -8,7 +8,13 @@
    Como no sistema antigo: começa sem som (autoplay mudo é o que
    o Android aceita), o botão grande "Tocar trailer com som"
    libera o som no toque, um trailer atrás do outro, e sair da
-   sala pausa o telão sem vazar som para os outros cômodos. */
+   sala pausa o telão sem vazar som para os outros cômodos.
+   O mesmo trailer também passa na tela cine_screen dentro do
+   jogo: um segundo player mudo, sincronizado com o telão e
+   encaixado no retângulo interno da peça (192x136, inclinado
+   meio pixel por pixel), acompanhando câmera, zoom e arrasto.
+   Minimizar o telão não para a sessão: ela segue na tela do
+   jogo e o botão de abrir traz o telão de volta no mesmo ponto. */
 (function () {
   'use strict';
   if (window.__trailersCinemaAurora) return;
@@ -70,8 +76,12 @@
   var querSom = false;          // som só depois do toque no botão
   var tocando = false, pronto = false, player = null;
   var carregadoId = '', errosSeguidos = 0, vigia = null;
-  var noCinema = false, fechadoPeloDono = false, apiPedida = false;
+  var noCinema = false, minimizado = false, apiPedida = false;
   var modoDireto = false, apiVigia = null;
+  // Tela dentro do jogo (cine_screen): player espelho, sempre mudo.
+  var querTocar = false, playerJogo = null, prontoJogo = false;
+  var carregadoJogoId = '', sincronia = null, quadroPosicao = null;
+  var posicaoJogo = null;
 
   function salvarCfg() {
     try {
@@ -143,6 +153,13 @@
     'color:#fff7e0;background:#571f2e;border:2px solid #ffe9a8;border-radius:999px;' +
     'padding:9px 16px;box-shadow:0 8px 24px rgba(0,0,0,.55)}' +
     '#telao-abrir[hidden]{display:none}' +
+    /* Vídeo encaixado na cine_screen: 192x136 é o retângulo
+       interno medido da peça; a inclinação vem da matriz. */
+    '#tela-cinema-jogo{position:fixed;left:0;top:0;z-index:40;width:192px;height:136px;' +
+    'transform-origin:0 0;pointer-events:none;background:#000;overflow:hidden}' +
+    '#tela-cinema-jogo[hidden]{display:none}' +
+    '#tela-cinema-jogo iframe,#tela-cinema-jogo>div{position:absolute;inset:0;' +
+    'width:100%;height:100%;border:0}' +
     '@media (max-height:500px){#telao-cinema{top:46px;width:min(345px,46vw)}' +
     '#telao-cinema .rodape{display:none}#telao-cinema button{min-height:32px;font-size:11px;padding:4px 7px}'+
     '#telao-tocar .circulo{width:48px;height:48px;font-size:22px;margin-bottom:5px}'+
@@ -156,7 +173,8 @@
   caixa.innerHTML =
     '<div class="topo"><span aria-hidden="true">🎬</span>' +
     '<span class="nome"></span>' +
-    '<button type="button" data-telao="fechar" aria-label="Fechar o telão">✖</button></div>' +
+    '<button type="button" data-telao="fechar" title="Minimizar o telão" ' +
+    'aria-label="Minimizar o telão">–</button></div>' +
     '<div class="quadro"><div id="telao-player"></div>' +
     '<button type="button" id="telao-tocar" aria-label="Tocar trailer com som">' +
     '<span class="circulo">▶</span><b>Tocar trailer com som</b>' +
@@ -176,13 +194,57 @@
   abrir.id = 'telao-abrir';
   abrir.type = 'button';
   abrir.hidden = true;
-  abrir.textContent = '🎬 Assistir trailers';
+  abrir.textContent = '🎬 Abrir telão';
+
+  var telaJogo = document.createElement('div');
+  telaJogo.id = 'tela-cinema-jogo';
+  telaJogo.hidden = true;
+  telaJogo.setAttribute('aria-hidden', 'true');
+  telaJogo.innerHTML = '<div id="tela-jogo-player"></div>';
 
   function montar() {
     if (!document.body) return;
     if (!caixa.isConnected) document.body.appendChild(caixa);
     if (!abrir.isConnected) document.body.appendChild(abrir);
+    if (!telaJogo.isConnected) document.body.appendChild(telaJogo);
     desenhar();
+  }
+
+  /* Posição da tela dentro do jogo. A peça cine_screen tem o
+     retângulo interno de 192x136 medido do desenho oficial:
+     direção 0 (e a 4, que cai nela) nasce em (-32,-170) do
+     centro da casa e desce meio pixel por pixel; a direção 2
+     é o espelho, nasce em (-160,-74) e sobe meio por pixel.
+     A matriz leva o vídeo para cima desse retângulo e segue
+     a câmera do motor a cada quadro (zoom e arrasto juntos). */
+  function posicionarTelaJogo() {
+    quadroPosicao = null;
+    if (!noCinema) { telaJogo.hidden = true; posicaoJogo = null; return; }
+    quadroPosicao = requestAnimationFrame(posicionarTelaJogo);
+    var motor = window.motor;
+    var movel = motor && motor.sala && motor.sala.dados &&
+      motor.sala.dados.moveis.find(function (m) {
+        return m.classe.split('*')[0] === 'cine_screen';
+      });
+    if (!motor || !movel || !motor.paraTela) {
+      telaJogo.hidden = true; posicaoJogo = null; return;
+    }
+    var espelho = movel.dir === 2;
+    var origemMundo = [(movel.x - movel.y) * 32, (movel.x + movel.y) * 16 - (movel.z || 0) * 32];
+    var canto = espelho ? [-160, -74] : [-32, -170];
+    var zoom = motor.camera.zoom;
+    var tela = motor.paraTela(origemMundo[0] + canto[0], origemMundo[1] + canto[1]);
+    var ret = motor.canvas.getBoundingClientRect();
+    var x = ret.left + tela[0], y = ret.top + tela[1];
+    var inclinacao = (espelho ? -0.5 : 0.5) * zoom;
+    telaJogo.style.transform = 'matrix(' + zoom + ',' + inclinacao +
+      ',0,' + zoom + ',' + x + ',' + y + ')';
+    telaJogo.hidden = false;
+    posicaoJogo = { x: x, y: y, zoom: zoom, inclinacao: inclinacao,
+                    dir: movel.dir, movel: [movel.x, movel.y] };
+  }
+  function ligarPosicaoJogo() {
+    if (!quadroPosicao) quadroPosicao = requestAnimationFrame(posicionarTelaJogo);
   }
 
   var navCategorias = caixa.querySelector('.categorias');
@@ -207,7 +269,7 @@
       b.classList.toggle('ativa', b.dataset.categoria === catId);
     });
     caixa.querySelector('[data-telao="pausar-tocar"]').textContent =
-      tocando ? '⏸ Pausar' : '▶ Tocar';
+      querTocar ? '⏸ Pausar' : '▶ Tocar';
     caixa.querySelector('[data-telao="som"]').textContent =
       querSom ? '🔊 Com som' : '🔇 Sem som';
     document.getElementById('telao-tocar').style.display =
@@ -221,9 +283,9 @@
     var anterior = window.onYouTubeIframeAPIReady;
     window.onYouTubeIframeAPIReady = function () {
       if (anterior) try { anterior(); } catch (e) {}
-      criarPlayer();
+      criarPlayer(); criarPlayerJogo();
     };
-    if (window.YT && window.YT.Player) { criarPlayer(); return; }
+    if (window.YT && window.YT.Player) { criarPlayer(); criarPlayerJogo(); return; }
     var tag = document.createElement('script');
     tag.src = 'https://www.youtube.com/iframe_api';
     tag.referrerPolicy = 'strict-origin-when-cross-origin';
@@ -240,7 +302,7 @@
   function usarIframeDireto() {
     if (pronto || modoDireto) return;
     modoDireto = true;
-    if (noCinema && !fechadoPeloDono) carregarDireto();
+    if (noCinema) { carregarDireto(); carregarJogoDireto(); }
     desenhar();
   }
   function carregarDireto() {
@@ -272,14 +334,16 @@
       events: {
         onReady: function () {
           pronto = true;
-          if (noCinema && !fechadoPeloDono) carregar(false);
+          if (noCinema) carregar(false);
         },
         onStateChange: function (ev) {
           if (ev.data === YT.PlayerState.PLAYING) {
-            tocando = true; errosSeguidos = 0; pararVigia();
+            tocando = true; querTocar = true; errosSeguidos = 0; pararVigia();
             ligarSomSePedido(); // som só depois de tocar de verdade
+            sincronizarJogo();
           } else if (ev.data === YT.PlayerState.PAUSED) {
             tocando = false;
+            if (!querTocar) pausarJogo();
           } else if (ev.data === YT.PlayerState.ENDED) {
             tocando = false; avancar(1); // um atrás do outro
           }
@@ -299,6 +363,99 @@
         }
       }
     });
+  }
+
+  /* ---------- tela dentro do jogo (espelho mudo) ---------- */
+  function tempoPrincipal() {
+    try { return player && pronto ? player.getCurrentTime() || 0 : 0; }
+    catch (e) { return 0; }
+  }
+  function carregarJogoDireto() {
+    if (!noCinema) return;
+    var t = atual();
+    carregadoJogoId = t.id;
+    var velho = document.getElementById('tela-jogo-player');
+    var iframe = document.createElement('iframe');
+    iframe.id = 'tela-jogo-player';
+    iframe.title = 'Trailer na tela do cinema: ' + t.titulo;
+    iframe.allow = 'autoplay; encrypted-media; picture-in-picture';
+    iframe.referrerPolicy = 'strict-origin-when-cross-origin';
+    iframe.src = 'https://www.youtube-nocookie.com/embed/' + t.id +
+      '?autoplay=' + (querTocar ? '1' : '0') +
+      '&mute=1&controls=0&rel=0&playsinline=1&hl=pt-BR';
+    if (velho) velho.replaceWith(iframe);
+    else telaJogo.appendChild(iframe);
+  }
+  function criarPlayerJogo() {
+    if (playerJogo || !window.YT || !window.YT.Player) return;
+    playerJogo = new YT.Player('tela-jogo-player', {
+      width: '100%', height: '100%',
+      playerVars: {
+        autoplay: 0, controls: 0, rel: 0, modestbranding: 1,
+        playsinline: 1, iv_load_policy: 3, disablekb: 1,
+        enablejsapi: 1, hl: 'pt-BR',
+        origin: location.origin, widget_referrer: location.href
+      },
+      events: {
+        onReady: function () {
+          prontoJogo = true;
+          try { playerJogo.mute(); } catch (e) {}
+          if (noCinema) carregarJogo();
+        },
+        onStateChange: function (ev) {
+          if (ev.data === YT.PlayerState.PLAYING) {
+            try { playerJogo.mute(); } catch (e) {}
+          }
+        },
+        onError: function () { carregadoJogoId = ''; }
+      }
+    });
+  }
+  function carregarJogo() {
+    if (!noCinema) return;
+    pedirApi();
+    if (modoDireto) { carregarJogoDireto(); return; }
+    if (!prontoJogo || !playerJogo) return; // onReady carrega
+    var t = atual();
+    try {
+      playerJogo.mute(); // a tela do jogo nunca tem som próprio
+      if (carregadoJogoId !== t.id) {
+        carregadoJogoId = t.id;
+        if (querTocar)
+          playerJogo.loadVideoById({ videoId: t.id, startSeconds: tempoPrincipal() });
+        else
+          playerJogo.cueVideoById({ videoId: t.id, startSeconds: tempoPrincipal() });
+      } else if (querTocar) playerJogo.playVideo();
+      else playerJogo.pauseVideo();
+    } catch (e) {}
+  }
+  function pausarJogo() {
+    if (modoDireto) {
+      var iframe = document.getElementById('tela-jogo-player');
+      if (iframe && iframe.tagName === 'IFRAME') iframe.src = 'about:blank';
+      carregadoJogoId = '';
+    }
+    try { if (playerJogo && prontoJogo) playerJogo.pauseVideo(); } catch (e) {}
+  }
+  /* Mantém a tela do jogo no mesmo trailer e no mesmo ponto do
+     telão: se desviar mais de um segundo e meio, volta ao ponto. */
+  function sincronizarJogo() {
+    if (!noCinema || modoDireto) return;
+    if (!pronto || !prontoJogo || !player || !playerJogo) { carregarJogo(); return; }
+    if (carregadoJogoId !== atual().id) { carregarJogo(); return; }
+    try {
+      playerJogo.mute();
+      var diferenca = Math.abs((playerJogo.getCurrentTime() || 0) - tempoPrincipal());
+      if (diferenca > 1.5) playerJogo.seekTo(tempoPrincipal(), true);
+      var estadoJogo = playerJogo.getPlayerState();
+      if (querTocar && tocando && estadoJogo !== YT.PlayerState.PLAYING)
+        playerJogo.playVideo();
+      else if (!querTocar && estadoJogo === YT.PlayerState.PLAYING)
+        playerJogo.pauseVideo();
+    } catch (e) {}
+  }
+  function ligarSincronia() {
+    if (!sincronia) sincronia = setInterval(sincronizarJogo, 1000);
   }
   function ligarSomSePedido() {
     if (!player) return;
@@ -322,13 +479,17 @@
     }, 2000);
   }
   function carregar(forcar) {
-    if (!noCinema || fechadoPeloDono) return;
+    if (!noCinema) return;
+    querTocar = true;
     pedirApi();
-    if (modoDireto) { carregarDireto(); desenhar(); return; }
-    if (!pronto || !player) return; // onReady carrega
+    if (modoDireto) {
+      if (!forcar && carregadoId === atual().id) { desenhar(); return; }
+      carregarDireto(); carregarJogoDireto(); desenhar(); return;
+    }
+    if (!pronto || !player) { carregarJogo(); return; } // onReady carrega
     var t = atual();
     if (!forcar && carregadoId === t.id && tocando) {
-      ligarSomSePedido(); desenhar(); return;
+      ligarSomSePedido(); sincronizarJogo(); desenhar(); return;
     }
     carregadoId = t.id;
     tocando = false;
@@ -338,6 +499,7 @@
       player.playVideo();
     } catch (e) {}
     iniciarVigia();
+    carregarJogo();
     desenhar();
   }
   function avancar(passo) {
@@ -346,7 +508,9 @@
     salvarCfg(); carregar(true); desenhar();
   }
   function pausar() {
+    querTocar = false;
     pararVigia();
+    pausarJogo();
     if (modoDireto) {
       var iframe = document.getElementById('telao-player');
       if (iframe && iframe.tagName === 'IFRAME') iframe.src = 'about:blank';
@@ -358,15 +522,15 @@
 
   caixa.querySelector('#telao-tocar').addEventListener('click', function () {
     // Toque de verdade no telão: é o gesto que libera o som.
-    querSom = true; errosSeguidos = 0;
+    querSom = true; querTocar = true; errosSeguidos = 0;
     pedirApi();
-    if (modoDireto) carregarDireto();
+    if (modoDireto) { carregarDireto(); carregarJogoDireto(); }
     else if (pronto && player) {
       try {
         if (carregadoId !== atual().id) carregar(true);
         player.unMute(); player.setVolume(85); player.playVideo();
       } catch (e) {}
-      iniciarVigia();
+      iniciarVigia(); carregarJogo();
     }
     desenhar();
   });
@@ -375,21 +539,21 @@
     if (!b) return;
     var acao = b.dataset.telao;
     if (acao === 'fechar') {
-      fechadoPeloDono = true; pausar();
+      minimizado = true; // minimizar não para: segue na tela do jogo
       caixa.hidden = true; abrir.hidden = !noCinema;
     } else if (acao === 'anterior') avancar(-1);
     else if (acao === 'proximo') avancar(1);
     else if (acao === 'pausar-tocar') {
-      if (tocando) pausar();
+      if (querTocar) pausar();
       else {
-        querSom = true; pedirApi();
-        if (modoDireto) carregarDireto();
+        querSom = true; querTocar = true; pedirApi();
+        if (modoDireto) { carregarDireto(); carregarJogoDireto(); }
         else if (pronto && player) {
           try {
             if (carregadoId !== atual().id) carregar(true);
             player.unMute(); player.setVolume(85); player.playVideo();
           } catch (e) {}
-          iniciarVigia();
+          iniciarVigia(); carregarJogo();
         }
       }
       desenhar();
@@ -406,7 +570,7 @@
     }
   });
   abrir.addEventListener('click', function () {
-    fechadoPeloDono = false;
+    minimizado = false;
     abrir.hidden = true; caixa.hidden = false;
     carregar(false); desenhar();
   });
@@ -423,13 +587,14 @@
     noCinema = dentro;
     montar();
     if (dentro) {
-      fechadoPeloDono = false;
+      minimizado = false;
       trailerDoBilhete();
       caixa.hidden = false; abrir.hidden = true;
+      ligarPosicaoJogo(); ligarSincronia();
       carregar(false); desenhar();
     } else {
       pausar(); // som não vaza para os outros cômodos
-      caixa.hidden = true; abrir.hidden = true;
+      caixa.hidden = true; abrir.hidden = true; telaJogo.hidden = true;
     }
   }
   function vigiarTitulo() {
@@ -451,7 +616,12 @@
       return { noCinema: noCinema, categoria: catId, indice: indice,
                trailer: atual(), tocando: tocando, querSom: querSom,
                carregadoId: carregadoId, pronto: pronto, modoDireto: modoDireto,
-               visivel: !caixa.hidden };
+               visivel: !caixa.hidden, minimizado: minimizado,
+               querTocar: querTocar,
+               telaJogo: { visivel: !telaJogo.hidden,
+                           carregadoId: carregadoJogoId,
+                           posicao: posicaoJogo,
+                           transform: telaJogo.style.transform || '' } };
     },
     categorias: TODAS.map(function (c) {
       return { id: c.id, nome: c.nome, total: c.trailers.length };
