@@ -88,6 +88,38 @@ export const SALAS_PUBLICAS = [
         ],
     },
     {
+        // Cinema montado do zero com o conjunto oficial cine_* do catálogo:
+        // tela grande e cortina vermelha na parede do fundo, fileiras de
+        // assentos vermelhos virados para a tela e corredor no meio com
+        // tapete vermelho, projetor atrás da última fileira.
+        id: 'pub-cinema',
+        nome: 'Cinema Aurora',
+        desc: 'Sala de cinema do Hotel Aurora: tela grande, fileiras de assentos, corredor no meio, bilheteria e pipoca. Chame os agentes cadastrados e sente para a sessão.',
+        categoria: 'Cinema',
+        etiquetas: ['cinema', 'filme', 'pipoca', 'sessao'],
+        planta: 'ampla',
+        piso: '#241a2e',
+        parede: '#571f2e',
+        maxPessoas: 60,
+        itens: [
+            // Corredor do meio: tapete vermelho da entrada até o fundo
+            ['pixel_carpet_red', 7, 3], ['pixel_carpet_red', 7, 6], ['pixel_carpet_red', 7, 9],
+            ['cine_star', 1, 5], ['cine_star', 2, 5],
+            // Tela grande com cortina vermelha atrás e plataforma na frente
+            ['cine_curtain_red', 4, 0, 4], ['cine_screen', 5, 1, 4], ['cine_platform', 6, 2, 4],
+            ['cine_pillarlight', 2, 1, 4], ['cine_pillarlight', 12, 1, 4],
+            ['cine_starchair', 1, 1, 4], ['cine_starchair', 14, 1, 4],
+            ['rare_dragonlamp*4', 1, 0, 2], ['rare_dragonlamp*4', 14, 0, 2],
+            ['rope_divider', 3, 2], ['rope_divider', 11, 2],
+            // Fileiras de assentos vermelhos, dois blocos com corredor no meio
+            ...[4, 6, 8, 10].flatMap(y => fila('cine_bench', y, [1, 4, 9, 12], 0)),
+            // Fundo da sala: bilheteria, pipoca, refrigerante e o projetor
+            ['cine_ticket_booth', 1, 12, 4], ['cine_soda', 2, 12], ['sound_set_37', 3, 12],
+            ['cine_projector', 7, 12, 0],
+            ['cine_bigcorn', 13, 12], ['cine_popcorn', 14, 12, 6],
+        ],
+    },
+    {
         id: 'pub-arena',
         nome: 'Arena Wired & Esteiras',
         desc: 'Circuito de esteiras, dados, roda de cores e placar oficial.',
