@@ -16,16 +16,21 @@ const PROF_PE = 10, PROF_DEITADO = 1300;
 const PROF_ASSENTO = 1000 * PROF_CAMADA;
 
 // Centro da casa (x, y) na altura z, em pixels do mundo.
+const hexDe = rgb => `#${rgb.match(/\d+/g).map(v => (+v).toString(16).padStart(2, '0')).join('')}`;
 export const noMundo = (x, y, z = 0) => [(x - y) * 32, (x + y) * 16 - z * 32];
 export const atalhoMobi = e => e.altKey ? 'mover' : e.ctrlKey || e.metaKey ? 'guardar' : e.shiftKey ? 'girar' : null;
 const profundidade = (x, y, z) => (x + y) * PROF_CASA + z * PROF_Z;
 export const profSentado = (m, x, y) => profundidade(m.x, m.y, m.z) + (x + y - m.x - m.y) * PROF_ASSENTO + PROF_PE;
 
 // Profundidade ajustada para evitar z-fighting em tapetes e melhorar sobreposição de mobis maiores.
-export function profundidadeMobi(m, info, x = m.x, y = m.y, z = m.z) {
+export function profundidadeMobi(m, info, x = m.x, y = m.y, z = m.z, chao = 0) {
     const prof = profundidade(x, y, z);
     if (!info) return prof;
-    if (info.pisa && info.altura <= .1) return prof - 30;
+    if (info.pisa && info.altura <= .1) {
+        // Rente ao chão, vale a pilha e não a casa: senão o piso da casa da frente cobre o tapete que está em cima dele.
+        const pilha = Math.max(0, z - chao);
+        return pilha <= .1001 ? -4e5 + pilha * 2e6 + (info.cat === 'rug' ? 3000 : 0) + x + y : prof - 30;
+    }
     if (!info.senta && !info.deita) {
         const [w, h] = m.dir % 4 === 2 ? [info.y, info.x] : [info.x, info.y];
         if (w > 1 || h > 1) {
@@ -375,7 +380,7 @@ export class Motor {
 
         cantos.sort((a, b) => a[0] + a[1] - b[0] - b[1]);
         for (const [x, y, h] of cantos) {
-            const cor = s.dados.piso.xadrez && (x + y) % 2 ? tom(piso, .88) : tom(piso, 1), hex = this.#hex(cor);
+            const cor = s.dados.piso.xadrez && (x + y) % 2 ? tom(piso, .88) : tom(piso, 1), hex = hexDe(cor);
             const d = s.degraus[y][x];
             // A lateral desce até o piso vizinho quando ele é mais baixo.
             const fundo = Math.min(h - ESPESSURA, ...[s.base(x + 1, y), s.base(x, y + 1)].filter(v => v !== null));
@@ -397,8 +402,6 @@ export class Motor {
         }
         this.fundoSala = { imagem: c, x: x0, y: y0 };
     }
-
-    #hex(rgb) { return `#${rgb.match(/\d+/g).map(v => (+v).toString(16).padStart(2, '0')).join('')}`; }
 
     // ---------- Avatares
 
@@ -566,8 +569,8 @@ export class Motor {
             const f = this.posicoes.get(m), [a, b, z, pulo] = f ? [f[0], f[1], f[2], 0] : this.#onde(m);
             if (f) voo = Math.round(f[3] * 32);
             [x, y] = noMundo(a, b, z).map(Math.round); y -= Math.round(pulo);
-            prof = profundidadeMobi(m, this.sala.info(m), a, b, z);
-            profSombra = profundidade(a, b, z) - 500;
+            prof = profundidadeMobi(m, this.sala.info(m), a, b, z, this.sala.base(Math.round(a), Math.round(b)) ?? z);
+            profSombra = prof < -1e5 ? prof : profundidade(a, b, z) - 500;
         }
         const marcado = this.marcados?.has(m);
         return camadas.map(c => ({ ...c, ...(!c.soma && !c.sombra && (marcado ? { imagem: realce(c.imagem) } : cor && { imagem: tingido(c.imagem, cor, forca) })), ...extra, alfa: c.alfa * (extra?.alfa ?? (marcado ? 1 : alfa)), x: x + c.x + dx, y: y + c.y + dy - (c.sombra ? 0 : voo), prof: (c.sombra ? profSombra : prof) + c.z * PROF_CAMADA, furado: furado && c.furado || ignoraClique && !this.marcados, movel: m }));

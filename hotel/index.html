@@ -11,14 +11,14 @@
 <div id="deitar" role="alert"><span aria-hidden="true"></span><strong>Deite o celular</strong>O hotel funciona com a tela na horizontal.</div>
 <canvas id="cena" tabindex="0" aria-label="Sala isométrica. Clique no chão para andar. Clique no avatar ou pressione Enter para ver ações." aria-controls="gestos" aria-expanded="false"></canvas>
 <div id="baloes" role="log" aria-label="Conversa"></div>
-<header id="titulo"><button id="logo" type="button" title="Vista do hotel" aria-label="Hotel Aurora, vista do hotel"></button><strong></strong><small></small><button id="configurar">Configurar sala</button> <button data-painel="ajuda">Atalhos</button></header>
+<header id="titulo"><button id="logo" type="button" title="Vista do hotel" aria-label="Hotel Aurora, vista do hotel"></button><div class="linha"><strong></strong><span id="dono"></span><button id="configurar" type="button" title="Configurar este quarto" aria-label="Configurar este quarto"><svg viewBox="0 0 16 16" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.83,6.71 L14.7,6.82 L14.7,9.18 L12.83,9.29 L12.33,10.5 L13.57,11.9 L11.9,13.57 L10.5,12.33 L9.29,12.83 L9.18,14.7 L6.82,14.7 L6.71,12.83 L5.5,12.33 L4.1,13.57 L2.43,11.9 L3.67,10.5 L3.17,9.29 L1.3,9.18 L1.3,6.82 L3.17,6.71 L3.67,5.5 L2.43,4.1 L4.1,2.43 L5.5,3.67 L6.71,3.17 L6.82,1.3 L9.18,1.3 L9.29,3.17 L10.5,3.67 L11.9,2.43 L13.57,4.1 L12.33,5.5 Z M5.8,8 A2.2,2.2 0 1 1 10.2,8 A2.2,2.2 0 1 1 5.8,8 Z"/></svg></button></div><small></small></header>
 <p id="aviso" role="status"></p>
 
-<section id="movel" class="janela" hidden aria-label="Móvel selecionado">
-  <h2></h2><p></p>
+<section id="movel" hidden aria-label="Móvel selecionado">
+  <div class="cartao"><h2></h2><p></p></div>
   <div class="acoes">
     <button data-acao="usar">Usar</button><button data-acao="girar">Girar</button>
-    <button data-acao="mover">Mover</button><button data-acao="guardar">Recolher</button>
+    <button data-acao="mover">Mover</button><button data-acao="guardar">Guardar</button>
   </div>
 </section>
 
@@ -36,28 +36,27 @@
   <div class="corpo"></div>
 </section>
 
-<section id="catalogo" class="painel" hidden aria-label="Catálogo de móveis">
-  <div id="caderno">
-    <h2 id="pagina"></h2>
-    <div id="itens" class="grade"></div>
-    <form id="compra">
-      <span>Preço: <strong id="preco-item"></strong></span>
-      <label>Quantidade <input type="number" name="n" min="1" max="100" value="1" required></label>
-      <label class="inline-cb"><input type="checkbox" name="usarBc"> Usar BC</label>
-      <label class="inline-cb"><input type="checkbox" name="ehPresente"> Presente</label>
-      <input name="paraPresente" placeholder="Para quem?" maxlength="18" hidden>
-      <button>Comprar</button>
-    </form>
-  </div>
+<section id="catalogo" class="janela painel" hidden aria-label="Catálogo de móveis">
+  <header><h2>Catálogo</h2><small class="saldo"></small></header>
+  <input type="search" id="busca" placeholder="Buscar móvel" aria-label="Buscar em todos os móveis">
   <div id="indice">
-    <header><h2>Catálogo</h2><button class="fechar" aria-label="Fechar">×</button></header>
-    <input type="search" id="busca" placeholder="Buscar móvel" aria-label="Buscar em todos os móveis">
+    <nav id="grupos" class="fichas" aria-label="Seção do catálogo"></nav>
     <nav id="paginas" aria-label="Páginas do catálogo"></nav>
   </div>
+  <h3 id="pagina"></h3>
+  <div id="itens" class="grade"></div>
+  <form id="compra">
+    <strong id="preco-item"></strong>
+    <label>Quantos <input type="number" name="n" min="1" max="100" value="1" required></label>
+    <label class="inline-cb"><input type="checkbox" name="usarBc"> Usar BC</label>
+    <label class="inline-cb"><input type="checkbox" name="ehPresente"> Presente</label>
+    <input name="paraPresente" placeholder="Para quem?" maxlength="18" hidden>
+    <button>Comprar</button>
+  </form>
 </section>
 
 <section id="inventario" class="janela painel" hidden aria-label="Inventário">
-  <header><h2>Inventário</h2><button class="fechar" aria-label="Fechar">×</button></header>
+  <header><h2>Inventário</h2><small class="saldo"></small></header>
   <input type="search" id="busca-inventario" placeholder="Buscar no inventário" aria-label="Buscar no inventário">
   <div id="guardados" class="grade"></div>
   <button id="colocar">Colocar na sala</button>
@@ -95,15 +94,11 @@
   <div class="visual-rodape"><label>Nome <input id="nome" maxlength="18"></label><label>Lema <input id="lema" maxlength="38" placeholder="Seu lema"></label></div>
 </section>
 
-<section id="salas" class="janela painel" hidden aria-label="Navegador de salas">
-  <header><h2>Navegador</h2><button class="fechar" aria-label="Fechar">×</button></header>
-  <nav id="abas" aria-label="Listas de salas"><button data-aba="mundo">Meu Mundo</button><button data-aba="todas">Todas as salas</button><button data-aba="publicas">Públicos</button></nav>
-  <div class="filtros">
-    <select id="filtro" aria-label="Onde buscar"><option value="tudo">Qualquer coisa</option><option value="nome">Nome</option><option value="etiqueta">Etiqueta</option></select>
-    <input type="search" id="busca-salas" placeholder="Filtrar salas por..." aria-label="Buscar salas">
-  </div>
-  <div id="secoes"></div>
-  <button id="criar">Criar sala</button>
+<section id="salas" class="janela painel" hidden aria-label="Quartos">
+  <header><h2>Quartos</h2><button id="criar">Criar quarto</button></header>
+  <input type="search" id="busca-salas" title="Busca por nome, dono, categoria, descrição ou etiqueta" aria-label="Buscar quarto">
+  <nav id="abas" class="fichas" aria-label="Quais quartos"><button data-aba="todos">Todos</button><button data-aba="meus">Meus</button><button data-aba="favoritos">Favoritos</button><button data-aba="publicos">Públicos</button></nav>
+  <div id="secoes" class="lista"></div>
 </section>
 
 <section id="ficha" class="janela painel" hidden aria-label="Dados da sala">
@@ -141,18 +136,18 @@
   <button id="excluir">Excluir sala</button>
 </section>
 
-<section id="gestos" class="janela painel" hidden aria-label="Ações do avatar">
-  <header><h2></h2><button class="fechar" aria-label="Fechar ações">×</button></header>
-  <div id="expressoes"></div>
-  <details><summary>Mostrar placa</summary><div id="placas"></div></details>
-  <button data-painel="roupas">Mudar visual</button>
-</section>
+<!-- Balão de ações sobre a cabeça do boneco clicado, e o cartão dele no canto, como no .exe -->
+<section id="gestos" class="painel balao-boneco" hidden aria-label="Ações do avatar"><h2></h2><div class="linhas"></div><button class="recolher" type="button"></button></section>
+<aside id="cartao" class="cartao" hidden aria-label="Perfil">
+  <header><h2></h2><button id="fechar-cartao" type="button" aria-label="Fechar perfil">×</button></header>
+  <canvas width="128" height="208" aria-hidden="true"></canvas>
+  <input maxlength="38" placeholder="Clique para escrever" aria-label="Seu lema"><p></p>
+  <div class="outro-relacao" aria-label="Relação"></div>
+</aside>
 
-<section id="historico" class="janela painel" hidden aria-label="Histórico do chat">
-  <header><h2>Histórico da sala</h2><button class="fechar" aria-label="Fechar histórico">×</button></header>
-  <p id="presenca" role="status"></p>
+<section id="historico" class="janela painel" hidden aria-label="Conversa">
+  <header><h2>Conversa</h2></header>
   <div id="mensagens" tabindex="0" aria-label="Últimas mensagens da sala"></div>
-  <button data-painel="ajuda">Comandos e atalhos</button>
 </section>
 
 <section id="ajuda" class="janela painel" hidden aria-label="Comandos e atalhos">
@@ -175,6 +170,7 @@
     <p><code>:dance 1</code> a <code>4</code> para dançar, <code>0</code> para parar. Use <code>:sign 0</code> a <code>17</code> para mostrar uma placa.</p>
     <p><code>:pickall</code> ou <code>:recolher</code> recolhe todos os móveis da sala para o inventário · <code>:floor</code> abre o editor de planta.</p>
     <p><code>:claude</code>, <code>:codex</code>, <code>:antigravity</code> ou <code>:muse</code> e um pedido: o agente vem trabalhar na sala, e todos nela veem o pedido e a resposta. <code>:claude sair</code> manda ele embora. Só o dono dos agentes pode pedir.</p>
+    <p>Com a equipe do painel: <code>:plano</code> abre o plano do gerente, <code>:aprovar</code> ou <code>:rejeitar</code> responde, <code>:forcar @nome mensagem</code> manda na hora e <code>:parar</code> para os agentes.</p>
     <p><code>:help</code> abre esta ajuda. O histórico guarda até 100 mensagens por sala nesta aba e some ao recarregar.</p>
   </div>
 </section>
@@ -196,18 +192,13 @@
     <label>Parede <input type="number" name="alturaParede" min="0" max="10" step="0.2" value="3.6"></label>
     <label>Entrada <select name="dirEntrada"><option value="0">↗</option><option value="2">↘</option><option value="4">↙</option><option value="6">↖</option></select></label>
   </div>
-  <p class="planta-info"></p>
-  <div class="planta-grade"></div>
+  <p class="planta-info" aria-live="polite"></p>
+  <canvas class="planta-grade" tabindex="0" role="application" aria-label="Desenho da planta em 3D. Setas movem, espaço usa a ferramenta."></canvas>
   <details><summary>Importar / Exportar texto</summary><textarea rows="5" aria-label="Texto da planta"></textarea><button type="button" data-acao="importar">Importar texto</button></details>
   <div class="acoes"><button type="button" data-acao="aplicar" class="primario">Aplicar planta</button><button type="button" data-acao="cancelar">Cancelar</button></div>
 </section>
 
-<section id="outro-avatar" class="janela painel" hidden aria-label="Interagir com avatar">
-  <header><h2></h2><button class="fechar" type="button" aria-label="Fechar">×</button></header>
-  <p class="outro-lema"></p>
-  <div class="outro-relacao" aria-label="Relação"></div>
-  <div class="outro-acoes"></div>
-</section>
+<section id="outro-avatar" class="painel balao-boneco" hidden aria-label="Interagir com avatar"><h2></h2><div class="linhas"></div><button class="recolher" type="button"></button></section>
 
 <div id="campainha" class="janela" hidden role="alert">
   <p></p>
@@ -264,11 +255,19 @@
   <div class="notif-lista"></div>
 </section>
 
+<section id="radio" class="janela painel" hidden aria-label="Rádio">
+  <header><h2>Rádio</h2><button class="fechar" type="button" aria-label="Fechar">×</button></header>
+  <div class="radios"></div>
+  <button type="button" data-radio="parar">Parar</button>
+  <label>Volume <input type="range" name="volume" min="0" max="100"></label>
+  <label><input type="checkbox" name="sons"> Sons de notificação</label>
+</section>
+
 <section id="comunidade" class="janela painel" hidden aria-label="Comunidade e moderação">
-  <header><h2>Comunidade</h2><button class="fechar" type="button" aria-label="Fechar">×</button></header>
+  <header><h2>Amigos</h2></header>
   <nav class="abas" aria-label="Seções de comunidade">
+    <button type="button" data-aba="amigos">Lista</button>
     <button type="button" data-aba="perfil">Perfil</button>
-    <button type="button" data-aba="amigos">Amigos</button>
     <button type="button" data-aba="mensagens">DMs</button>
     <button type="button" data-aba="grupos">Grupos</button>
     <button type="button" data-aba="moderacao">Mod.</button>
@@ -317,36 +316,45 @@
   <div class="conta-corpo"></div>
 </section>
 
-<section id="menu-eu" class="janela painel" hidden aria-label="Você">
-  <button type="button" data-painel="roupas"><img src="https://cdn.habboassets.com/images.habbo.com/dcr/hof_furni/65562/art_c20_clotheshanger_icon.png" alt="">Visual</button>
-  <button type="button" data-painel="economia"><img src="https://cdn.habboassets.com/images.habbo.com/dcr/hof_furni/45508/js_coins_icon.png" alt="">Carteira</button>
-  <button type="button" data-painel="companheiros"><img src="https://cdn.habboassets.com/images.habbo.com/dcr/hof_furni/69416/catcafe_c23_loafcat_icon.png" alt="">Bots e pets</button>
-  <button type="button" data-painel="conta" data-icone="chave">Conta</button>
+<section id="menu-eu" class="painel" hidden aria-label="Ações">
+  <div id="acoes-boneco"></div>
+  <button type="button" data-painel="roupas">Visual</button>
+  <button type="button" data-painel="economia">Carteira</button>
+  <button type="button" data-painel="companheiros">Bots e pets</button>
+  <button type="button" data-painel="jogos">Jogos</button>
+  <button type="button" data-painel="camera">Câmera</button>
+  <button type="button" data-painel="notificacoes">Notificações</button>
+  <button type="button" data-painel="ajuda">Comandos e atalhos</button>
+  <button type="button" id="ver-hotel">Vista do hotel</button>
+  <button type="button" data-painel="conta">Conta</button>
 </section>
 
+<aside id="atalhos-equipe" hidden>
+  <button id="livre" type="button" title="Até 10 ideias ou rodadas sem ideia. Usa a cota dos provedores.">Liberdade</button>
+  <button id="debater" type="button">Reunião</button>
+  <button id="quadro" type="button">Kanban</button>
+  <button id="fila-global" type="button">Fila</button>
+</aside>
 <footer>
   <nav aria-label="Hotel">
-  <button id="btn-eu" type="button" data-painel="menu-eu" title="Você" aria-label="Você"></button>
-  <button type="button" data-painel="salas" data-icone="salas" title="Navegador" aria-label="Navegador"></button>
-  <button type="button" data-painel="jogos" title="Jogos" aria-label="Jogos"><img src="https://cdn.habboassets.com/images.habbo.com/dcr/hof_furni/70615/arcade_c23_goldenconsole_icon.png" alt=""></button>
-  <button type="button" data-painel="catalogo" data-icone="catalogo" title="Catálogo" aria-label="Catálogo"></button>
-  <button type="button" data-painel="inventario" data-icone="inventario" title="Inventário" aria-label="Inventário"><b id="novos"></b></button>
-  <button type="button" data-painel="camera" title="Câmera" aria-label="Câmera"><img src="https://cdn.habboassets.com/images.habbo.com/dcr/hof_furni/56737/runway_camera_icon.png" alt=""></button>
+  <button type="button" id="btn-sair" title="Sair" aria-label="Sair"><img src="icones/barra/sair.png" alt=""></button>
+  <button type="button" data-painel="salas" title="Quartos" aria-label="Quartos"><img src="icones/barra/quartos.png" alt=""></button>
+  <button type="button" data-painel="catalogo" title="Catálogo" aria-label="Catálogo"><img src="icones/barra/catalogo.png" alt=""></button>
+  <button type="button" data-painel="inventario" title="Inventário" aria-label="Inventário"><img src="icones/barra/inventario.png" alt=""><b id="novos"></b></button>
+  <button type="button" data-painel="historico" title="Conversa" aria-label="Conversa"><img src="icones/barra/conversa.png" alt=""></button>
+  <button type="button" id="btn-eu" data-painel="menu-eu" title="Ações" aria-label="Ações"></button>
+  <button type="button" id="btn-agentes" title="Agentes" aria-label="Agentes"><img src="icones/barra/agentes.png" alt=""></button>
+  <button type="button" data-painel="radio" title="Rádio" aria-label="Rádio"><img src="icones/barra/radio.png" alt=""></button>
   </nav>
   <form id="fala">
-    <select id="modo" aria-label="Modo de conversa">
-      <option value="falar">Falar</option><option value="gritar">Gritar</option><option value="sussurrar">Sussurrar</option>
-    </select>
-    <select id="destino" aria-label="Destinatário do sussurro" hidden></select>
-    <input maxlength="120" placeholder="Diga algo na sala" aria-label="Mensagem" autocomplete="off">
-    <button type="submit">Enviar</button>
-    <button type="button" data-painel="historico" data-icone="balao" title="Histórico e comandos" aria-label="Histórico e comandos"></button>
+    <datalist id="mencoes"></datalist><input list="mencoes" maxlength="120" enterkeyhint="send" placeholder="Clique aqui para conversar..." title="Enter envia, Shift+Enter grita. :sussurrar nome mensagem. @ chama um agente." aria-label="Mensagem" autocomplete="off">
   </form>
   <nav aria-label="Pessoas">
-  <button id="btn-amigos" type="button" data-painel="comunidade" title="Amigos e mensagens" aria-label="Amigos e mensagens"></button>
-  <button type="button" data-painel="notificacoes" data-icone="sino" title="Notificações" aria-label="Notificações"><b id="notif-qtd"></b></button>
-  <button id="centralizar" type="button" title="Centralizar a câmera" aria-label="Centralizar a câmera">◎</button>
+  <button type="button" id="btn-amigos" data-painel="comunidade" title="Amigos" aria-label="Amigos"><img src="icones/barra/amigos.png" alt=""></button>
+  <button type="button" id="btn-procurar" title="Procurar" aria-label="Procurar"><img src="icones/barra/procurar.png" alt=""></button>
+  <button type="button" data-painel="notificacoes" title="Mensagens" aria-label="Mensagens"><img src="icones/barra/mensagens-vazio.png" alt=""><b id="notif-qtd"></b></button>
   </nav>
+  <div id="vagas" aria-label="Amigos disponíveis"></div>
 </footer>
 <script src="bakeend-construir.js"></script>
 <script src="ponte-mobile.js"></script>

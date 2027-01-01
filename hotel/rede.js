@@ -107,7 +107,7 @@ export function ligarRede({ motor, eu, estado, catalogo, figurino, getSalaAtual,
             if (i >= 0 && ev.lugar) {
                 const m = moveis[i], de = m.lado ? null : [m.x, m.y, m.z];
                 Object.assign(m, ev.lugar);
-                if (de) motor.deslizar(m, de, 250, 0);
+                if (de) motor.deslizar(m, de, Math.max(250, ev.ms || 0), 0);
                 motor.assentar();
             }
         } else if (ev.op === 'girar') {

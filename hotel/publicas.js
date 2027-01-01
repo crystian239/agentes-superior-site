@@ -2,6 +2,36 @@
 const fila = (classe, y, xs, dir = 0) => xs.map(x => [classe, x, y, dir]);
 const coluna = (classe, x, ys, dir = 0) => ys.map(y => [classe, x, y, dir]);
 
+export const QUARTO_INICIAL = {
+    nome: 'Meu Quarto',
+    desc: 'Meu quarto aconchegante, decorado e pronto para morar, trabalhar e receber visitas.',
+    categoria: 'Casas',
+    etiquetas: ['casa', 'decorado'],
+    planta: 'ampla',
+    piso: '#b9a77c',
+    parede: '#efdbc3',
+    maxPessoas: 50,
+    itens: [
+        // Tapetes primeiro (pisáveis, ficam sob os móveis)
+        ['carpet_polar', 2, 1], ['carpet_standard*1', 6, 3], ['exe_rug', 10, 9],
+        // Dormitório
+        ['lamp_basic', 1, 0], ['bed_polyfon', 2, 0], ['shelves_polyfon', 4, 0, 4],
+        // Sala de estar e lareira
+        ['plant_rose', 6, 0], ['fireplace_polyfon', 7, 0, 4], ['plant_pineapple', 10, 0],
+        ['sofa_silo*2', 6, 2, 4], ['sofa_silo*2', 9, 2, 4], ['table_silo_med*2', 7, 4],
+        ['chair_silo', 6, 6, 0], ['chair_silo', 9, 6, 0],
+        // Home office (mesa com PC funcional e cadeira virada para ele)
+        ['shelves_armas', 12, 0, 4], ['exe_plant', 14, 0], ['exe_globe', 14, 1],
+        ['exe_bardesk', 12, 2, 4], ['exe_bardesk', 13, 2, 4],
+        ['computer_flatscreen', 12, 2, 4], ['coffee_cup', 13, 2], ['exe_chair', 12, 3, 0],
+        // Copa, música e lounge
+        ['jukebox*1', 1, 8, 2], ['fridge', 1, 10, 2], ['lamp_armas', 1, 12], ['samovar', 2, 12, 0],
+        ['table_plasto_round*3', 4, 10], ['chair_plasto*3', 3, 10, 2], ['chair_plasto*3', 5, 10, 6],
+        ['exe_s_table', 10, 9], ['exe_sofa', 10, 11, 0],
+        ['plant_sunflower', 14, 7], ['plant_big_cactus', 14, 12],
+    ],
+};
+
 export const SALAS_PUBLICAS = [
     {
         id: 'pub-recepcao',

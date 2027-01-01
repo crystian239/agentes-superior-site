@@ -1,6 +1,7 @@
 // Páginas do catálogo. O app nativo usa as mesmas (app-nativo/gerar-dados.mjs).
 import { pecaDe } from './wired.js';
 import { ehTeleporte } from './teleporte.js';
+import { MESA_BAIXA, TAMPO_BAIXO } from './sala.js';
 
 // O catálogo como as regras da sala o usam: classe -> móvel.
 export function arrumarCatalogo(moveis) {
@@ -8,6 +9,7 @@ export function arrumarCatalogo(moveis) {
         m.cat = ehTeleporte(m) ? 'teleport' : m.cat === 'teleport' ? 'other' : m.cat;
         // A muralha de fogo, a porta de vidro e as pirâmides do WIRED são portões: fechadas, ninguém passa.
         if (/^wf_(firegate|glassdoor|pyramid|proto_pyramid)$/.test(m.classe)) { m.cat = 'gate'; m.pisa = 0; }
+        if (MESA_BAIXA.test(m.classe)) m.altura = TAMPO_BAIXO;
     }
     return new Map(moveis.map(m => [m.classe, m]));
 }

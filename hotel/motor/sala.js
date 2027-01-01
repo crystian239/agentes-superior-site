@@ -23,6 +23,8 @@ export const casasDa = planta => (PLANTAS[planta] ?? planta).mapa.join('').repla
 const VIZINHOS = [[0, -1], [1, 0], [0, 1], [-1, 0], [1, -1], [1, 1], [-1, 1], [-1, -1]];
 // Quanto o colchão desenhado fica abaixo da altura que o catálogo dá para a cama.
 export const COLCHAO = 1;
+// O catálogo dá 1 a estas mesas, mas o tampo desenhado fica a .4.
+export const MESA_BAIXA = /^(js_|hc_)?exe_s_table$/, TAMPO_BAIXO = .4;
 const SUBIDA = 1.1, DESCIDA = 3, TETO = 40;
 
 export const direcaoPara = (dx, dy) => [[7, 0, 1], [6, 0, 2], [5, 4, 3]][Math.sign(dy) + 1][Math.sign(dx) + 1];
@@ -38,6 +40,13 @@ export class Sala {
         this.largura = this.piso[0].length; this.fundo = this.piso.length;
         this.degraus = this.piso.map((l, y) => l.map((h, x) => h === null ? null
             : VIZINHOS.slice(0, 4).find(([dx, dy]) => this.base(x + dx, y + dy) === h + 1) ?? null));
+        // Quarto salvo com a altura antiga: baixa o que ficou flutuando em cima da mesa.
+        for (const mesa of dados.moveis ?? []) {
+            if (!MESA_BAIXA.test(mesa.classe) || !this.info(mesa)) continue;
+            const tampo = this.casas(this.info(mesa), mesa.x, mesa.y, mesa.dir).join(' ').split(' ');
+            const acima = this.chao().filter(m => m !== mesa && m.z > mesa.z && this.info(m) && this.casas(this.info(m), m.x, m.y, m.dir).some(c => tampo.includes(c.join())));
+            if (Math.abs(Math.min(...acima.map(m => m.z)) - mesa.z - 1) < .001) for (const m of acima) m.z -= 1 - TAMPO_BAIXO;
+        }
     }
 
     congelarIndice() {

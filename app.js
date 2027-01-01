@@ -52,6 +52,11 @@ function unirPorId(atual, copia){
 var S;
 try { S = JSON.parse(localStorage.getItem(LS)) || defaultState(); }
 catch(e){ S = null; }
+// Tarefa do quadro que ficou pela metade quando a página fechou: o agente pega de novo ao entrar no quarto.
+// shortcut: duas abas abertas podem retomar a mesma tarefa; marcar a aba dona se isso aparecer.
+((S && S.tasks) || []).forEach(function (t) {
+  if (t.peloQuadro && t.status === 'fazendo') { t.status = 'a fazer'; t.avisar = !t.planoId; t.updatedAt = Date.now(); delete t.peloQuadro; }
+});
 if (!S || !S.settings) {
   // Estado principal ilegivel/ausente: tenta a copia antes de semear
   // exemplos por cima das contas logadas do dono.
@@ -327,7 +332,8 @@ function enviarCadastroAgentesHotel(){
   if (!fr || !fr.contentWindow) return;
   fr.contentWindow.postMessage({ tipo:'hotel-agentes-cadastro',
     agentes:C.agentesParaHotel(S.agents,
-      S.settings.team.participantes || []) }, '*');
+      S.settings.team.participantes || []).map(function(a){
+        return Object.assign(a, { api:!!apiFor(agentById(a.id)) }); }) }, '*');
 }
 function fmtTime(t){ var d=new Date(t); return ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2); }
 function fmtWhen(t){ if(!t) return 'nunca aberto';
@@ -344,11 +350,14 @@ function copyText(txt, msg){
   else if (navigator.clipboard) navigator.clipboard.writeText(txt);
   toast(msg || 'Copiado!');
 }
-function avatar(a, cls){
-  var ini = esc((a.name||'?').trim().charAt(0).toUpperCase());
-  return '<div class="avatar '+(cls||'')+'" style="background:'+esc(a.color)+'">'+ini+
-    '<span class="dot'+(a.status==='pausado'?' off':'')+'"></span></div>';
+// Bonecos de docs/habbo/equipe.png. shortcut: são cinco, então dois agentes podem sair iguais; para mostrar o visual do quarto, pedir a cabeça ao hotel.
+function boneco(id, nome, cor, sexo){
+  var soma = 0, chave = String(id || nome || '');
+  for (var i = 0; i < chave.length; i++) soma += chave.charCodeAt(i);
+  var n = sexo === 'menina' ? [1,3][soma % 2] : sexo === 'menino' ? [0,2,4][soma % 3] : soma % 5;
+  return '<div class="avatar" title="'+esc(nome || '')+'" style="background-color:'+esc(cor)+';--n:'+n+'"></div>';
 }
+function avatar(a){ return boneco(a.id, a.name, a.color, a.sexo); }
 function openAccount(a){
   a.lastActive = Date.now(); save();
   if (a.platform === 'compativel') {
@@ -363,78 +372,78 @@ function openAccount(a){
 }
 
 /* ---------- telas ---------- */
+// Os traços são os do programa (app-nativo/Tema.xaml, Ico...). Só o clipe é daqui.
+var ICONES = {
+  tocar:'M4,2.5 L13,8 L4,13.5 Z',
+  esquerda:'M13,8 H3 M7,4 L3,8 L7,12', direita:'M3,8 H13 M9,4 L13,8 L9,12', enviar:'M3,8 H13 M9,4 L13,8 L9,12',
+  baixo:'M3,5.5 L8,10.5 L13,5.5', lupa:'M2.5,7 A4.5,4.5 0 1 1 11.5,7 A4.5,4.5 0 1 1 2.5,7 M10.4,10.4 L14,14',
+  lapis:'M3,13 L3.5,10.5 L11,3 L13,5 L5.5,12.5 Z M9.5,4.5 L11.5,6.5',
+  sino:'M3,11.5 H13 C11,9.5 11.5,4 8,3 C4.5,4 5,9.5 3,11.5 Z M7,14 H9 M8,1.5 V3',
+  clipe:'M11,4.5 L6,9.5 A1.6,1.6 0 0 0 8.3,11.8 L13.2,6.9 A3.1,3.1 0 0 0 8.8,2.5 L3.7,7.6 A4.5,4.5 0 0 0 10,14 L13,11',
+};
+function ic(nome){ return '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="'+ICONES[nome]+'"/></svg>'; }
+// Cada botão da barra de baixo reúne as telas do mesmo assunto, que viram abas no alto.
+var GRUPOS = [
+  { icone:'barra/agentes', nome:'Equipe', telas:[['contas','Contas'],['agentes','Painel'],['projeto','Projeto'],['diario','Diário']] },
+  { icone:'barra/conversa', nome:'Conversa', telas:[['chat','Geral'],['mensageiro','Direta'],['reuniao','Reunião'],['mural','Mural']] },
+  { icone:'noticeboard_icon', nome:'Tarefas', telas:[['tarefas','Tarefas']] },
+  { icone:'barra/quartos', nome:'Hotel', telas:[['escritorio','Hotel']] },
+  { icone:'steampunk_gear_1_icon', nome:'Ajustes', telas:[['ajustes','Ajustes']] }
+];
+function px(arquivo){ return '<img class="px" src="hotel/icones/'+arquivo+'.png" alt="">'; }
+function grupoDaTela(s){ return GRUPOS.find(function(g){ return g.telas.some(function(x){ return x[0] === s; }); }); }
+function ajuda(html){ return '<details class="ajuda" id="ajuda-'+screen+'"><summary>Como funciona</summary><p>'+html+'</p></details>'; }
 function header(){
-  return '<header class="top"><div class="logo">AGENTES SUPERIOR <span>PRO</span></div>'+
-    '<button class="bell" onclick="go(\'ajustes\')" aria-label="Ajustes">🔔</button></header>';
+  var g = guestSession && !previewMode ? null : grupoDaTela(screen);
+  if (!g) return '';
+  return g.telas.length < 2 ? '<h2 class="titulo">'+g.nome+'</h2>' : '<div class="abas" role="navigation" aria-label="'+g.nome+'">'+g.telas.map(function(x){
+      return '<button onclick="go(\''+x[0]+'\')"'+(x[0] === screen ? ' aria-current="page"' : '')+'>'+x[1]+'</button>'; }).join('')+'</div>';
 }
 function viewContas(){
-  var plat = C.PLATFORMS[S.platform];
-  var list = S.agents.filter(function(a){return a.platform===S.platform;});
-  var ready = list.filter(function(a){return a.status!=='pausado';}).length;
-  var readyTxt = ready===1 ? '1 agente ativo' : ready+' agentes ativos';
-  var pct = Math.min(100, list.length/20*100);
-  var circ = 2*Math.PI*52;
-  var h = header();
-  h += '<section class="card"><div class="eyebrow">RESUMO DE CONTA</div><div class="summary">';
-  h += '<div class="ring"><svg width="118" height="118"><circle cx="59" cy="59" r="52" fill="none" stroke="#26331f" stroke-width="9"/>'+
-       '<circle cx="59" cy="59" r="52" fill="none" stroke="#a6f750" stroke-width="9" stroke-linecap="round" '+
-       'stroke-dasharray="'+circ+'" stroke-dashoffset="'+(circ*(1-pct/100))+'"/></svg>'+
-       '<div class="center"><div class="sym">'+plat.symbol+'</div><div class="frac">'+list.length+'/20</div>'+
-       '<div class="lbl">contas</div></div></div>';
-  h += '<div><h1>'+plat.name+'</h1><div class="ready">'+readyTxt+'</div>'+
-       '<p>Cada conta fica num espaço separado: entre em contas diferentes sem uma sair da outra.</p></div></div>';
+  var plat = todasPlataformas ? null : C.PLATFORMS[S.platform];
+  var list = S.agents.filter(function(a){ return !plat || a.platform === plat.id; });
   var contagem = C.contagemPlataformas(S.agents);
-  h += '<div class="plats" style="flex-wrap:wrap">' + Object.values(C.PLATFORMS).map(function(p){
-    return '<button class="plat'+(p.id===S.platform?' on':'')+'" onclick="setPlatform(\''+p.id+'\')">'+
-      '<span class="ps">'+p.symbol+'</span>'+p.name+' ('+contagem[p.id]+')</button>'; }).join('') + '</div>';
-  h += '<p class="note" style="margin:10px 2px 0">👥 <b>'+contagem.total+' agentes no total</b> em todas as plataformas. '+
-    'Cada aba mostra só as contas daquela plataforma — toque em <b>Muse ('+contagem.muse+')</b> para ver suas contas Muse logadas.</p>';
-  h += '<p class="note" style="margin:8px 2px 0;color:var(--lime)">🤖 <b>Muse Principal · Gerente e executor do Flow · imagem e vídeo.</b> ' +
-    'Sem categoria Flow separada: a conta do Google Flow fica <b>' +
-    (S.settings.flowBridge && S.settings.flowBridge.sessaoConectada ? 'conectada (sessão guardada)' : 'pronta para conectar') +
-    '</b> e o Muse gera imagem/vídeo por você — só logue de novo se a sessão cair.</p>';
+  var h = header();
+  h += '<div class="actions"><button class="btn-lime" onclick="agentModal(null)">+ Adicionar agente</button>'+
+    '<button class="btn" onclick="equipePronta()">Montar equipe pronta</button>'+
+    '<button class="btn" onclick="broadcastModal()">Missão para todos</button>'+
+    '<button class="btn" onclick="guestEnterModal()">Entrar como convidado</button></div>';
   if (agentesDuplicadosRemovidos.length)
-    h += '<p class="note" style="margin:8px 2px 0;color:var(--lime)">✅ <b>Perfil duplicado removido:</b> '+
+    h += '<p class="aviso"><b>Perfil duplicado removido:</b> '+
       agentesDuplicadosRemovidos.map(function(a){ return esc(a.name); }).join(', ')+
       '. Ficou só o <b>Gemini · Pesquisador e apoio</b>. Suas contas Muse e as sessões não foram tocadas.</p>';
   if (agentesRestaurados.length)
-    h += '<p class="note" style="margin:8px 2px 0;color:var(--lime)">✅ <b>Contas restauradas da cópia de segurança:</b> '+
+    h += '<p class="aviso"><b>Contas restauradas da cópia de segurança:</b> '+
       agentesRestaurados.map(function(a){
         return esc(a.name)+' ('+esc(C.PLATFORMS[a.platform].name)+' · espaço '+a.slot+')';
       }).join(', ')+'. A sessão de cada espaço continua no aparelho.</p>';
-  h += '</section>';
-  h += '<div class="actions"><button class="btn" onclick="broadcastModal()"><span class="ic">▶</span>Missão para todos</button>'+
-       '<button class="btn" onclick="go(\'chat\')"><span class="ic">💬</span>Conversa da Equipe</button></div>';
-  h += '<div class="actions"><button class="btn" onclick="guestEnterModal()">🎟️ Entrar como convidado</button>'+
-       '<button class="btn" onclick="go(\'ajustes\')">👥 Convidados e permissões</button></div>';
-  h += '<div class="actions"><button class="btn-lime" style="flex:1" onclick="go(\'agentes\')">🤖 Painel dos agentes: liberdade, fila, projeto e diário</button></div>';
-  h += '<div class="sec"><h2>Agentes '+plat.name+'</h2><span>'+list.length+' de 20 espaços</span></div>';
+  // Só as plataformas em uso; as outras aparecem ao adicionar um agente.
+  h += '<div class="fichas" role="group" aria-label="Plataforma">'+
+    '<button aria-pressed="'+!plat+'" onclick="setPlatform(null)">Todos ('+S.agents.length+')</button>'+
+    Object.values(C.PLATFORMS).filter(function(p){ return contagem[p.id] || p === plat; }).map(function(p){
+      return '<button aria-pressed="'+(p === plat)+'" onclick="setPlatform(\''+p.id+'\')">'+esc(p.name)+' ('+contagem[p.id]+')</button>'; }).join('')+'</div>';
+  if (!list.length) h += '<p class="note">Nenhum agente aqui ainda.</p>';
+  var ordem = Object.keys(C.PLATFORMS);
   h += '<div class="grid2">';
-  list.sort(function(x,y){return x.slot-y.slot;}).forEach(function(a){
+  list.sort(function(x,y){ return ordem.indexOf(x.platform)-ordem.indexOf(y.platform) || x.slot-y.slot; }).forEach(function(a){
     var w = C.workload(a.id, S.tasks);
+    var estado = (ocupadoAgente[a.id] ? '<span class="chip on">Trabalhando agora</span>' : '')+
+      (a.fila && a.fila.length ? '<span class="chip">'+a.fila.length+' na fila'+(a.filaPausada?', pausada':'')+'</span>' : '')+
+      (a.liberdade ? '<span class="chip on">Liberdade ligada</span>' : '')+
+      (a.status === 'pausado' ? '<span class="chip">Pausado</span>' : '');
     h += '<div class="agent"><div class="row">'+avatar(a)+
-      '<div class="nm" style="flex:1;min-width:0">'+esc(a.name)+'</div>'+
-      '<button class="dots" onclick="agentModal(\''+a.id+'\')">⋮</button></div>'+
-      '<div class="meta" style="margin-top:8px">● '+esc(C.roleLabel(a.role))+(a.funcaoExtra ? ' · '+esc(a.funcaoExtra) : '')+' · espaço '+a.slot+' · '+fmtWhen(a.lastActive)+'</div>'+
-      '<div class="load">Tarefas: '+w.done+'/'+w.total+' concluídas</div>'+
-      '<div class="bar"><i style="width:'+w.pct+'%"></i></div>'+
-      '<div class="row" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">'+
-      '<span class="chip'+(a.liberdade?' on':'')+'">🕊️ Liberdade '+(a.liberdade?'ligada':'desligada')+'</span>'+
-      (a.fila && a.fila.length ? '<span class="chip">⏳ Fila: '+a.fila.length+(a.filaPausada?' (pausada)':'')+'</span>' : '')+
-      (ocupadoAgente[a.id] ? '<span class="chip on">🔄 Trabalhando agora</span>' : '')+
-      '</div>'+
-      (a.passos && a.passos.length
-        ? '<div class="meta" style="margin-top:6px">Passo público: '+esc(a.passos[a.passos.length-1].texto)+'</div>' : '')+
-      '<button class="open" onclick="openAgent(\''+a.id+'\')">Abrir conta</button>'+
-      '<button class="btn-ghost" style="width:100%;margin-top:8px" onclick="go(\'agentes\')">🤖 Liberdade, fila e passos</button>'+
-      '<button class="btn-ghost" style="width:100%;margin-top:8px;color:var(--danger)" onclick="delAgent(\''+a.id+'\')">Remover perfil</button></div>';
+      '<div style="flex:1;min-width:0"><div class="nm">'+esc(a.name)+'</div><div class="meta">'+
+      esc(C.roleLabel(a.role))+' no '+esc(C.PLATFORMS[a.platform].name)+'</div></div>'+
+      '<button class="dots" onclick="agentModal(\''+a.id+'\')" aria-label="Editar '+esc(a.name)+'" title="Editar">'+ic('lapis')+'</button></div>'+
+      (w.total ? '<div class="meta">'+w.done+' de '+w.total+(w.total === 1 ? ' tarefa pronta' : ' tarefas prontas')+'</div><div class="bar"><i style="width:'+w.pct+'%"></i></div>' : '')+
+      (estado ? '<div class="row">'+estado+'</div>' : '')+
+      '<div class="row"><button class="open" onclick="openAgent(\''+a.id+'\')">Abrir conta</button>'+
+      '<button class="btn" onclick="abrirMensageiro(\''+a.id+'\')">Mensagem</button></div></div>';
   });
-  h += '<button class="addcard" onclick="agentModal(null)"><div class="plus">+</div>'+
-       '<b>Adicionar Agente</b><span>'+plat.name+' · novo espaço</span></button></div>';
-  h += '<p class="note">Os 4 primeiros agentes são <b>exemplos editáveis</b>: toque nos ⋮ para renomear, '+
-    'trocar a função e escrever a missão de cada um. O aplicativo <b>nunca pede sua senha</b> — você entra na conta '+
-    'só na página oficial da plataforma, dentro do espaço dela. Algumas plataformas podem bloquear a entrada com '+
-    'o Google dentro do aplicativo; nesse caso entre com seu endereço e sua senha na página oficial.</p>';
+  h += '</div>';
+  h += ajuda('Cada conta fica num espaço separado: entre em contas diferentes sem uma sair da outra. O lápis troca nome, função, cor e missão, e também remove o perfil. '+
+    'O aplicativo <b>nunca pede sua senha</b>: você entra na conta só na página oficial da plataforma. Algumas podem bloquear a entrada com '+
+    'o Google dentro do aplicativo; nesse caso use seu endereço e sua senha na página oficial.');
   return h;
 }
 var TELA_BASE = 'https://xrnasaatjalabztqsgpx.supabase.co/storage/v1/object/public/equipe/';
@@ -446,20 +455,16 @@ var TELA_SEATS = [
   { id:'testador', name:'Testador' }
 ];
 function transmissoesHtml(){
-  return '<div style="padding:10px 14px 2px"><b>📺 Transmissões ao vivo da equipe</b>'+
-    '<div style="display:flex;gap:10px;overflow-x:auto;padding:10px 0">'+
+  return '<details class="ajuda" id="telasEquipe" ontoggle="if(this.open)atualizarTelas()"><summary>Telas da equipe ao vivo</summary><div class="telas">'+
     TELA_SEATS.map(function(seat){
-      return '<div style="min-width:170px"><div style="position:relative">'+
-        '<img id="tela-'+seat.id+'" onclick="telaGrande(\''+seat.id+'\',\''+seat.name+'\')" src="'+TELA_BASE+'tela-'+seat.id+'.png?t='+Date.now()+'" '+
-        'onerror="this.style.opacity=0.25" onload="this.style.opacity=1" '+
-        'style="width:170px;height:110px;object-fit:cover;border-radius:14px;border:2px solid #a6f750;background:#101a0c">'+
-        '<span id="selo-'+seat.id+'" style="position:absolute;top:6px;left:6px;background:#666;color:#fff;'+
-        'font-size:11px;font-weight:900;padding:2px 7px;border-radius:99px">sem transmissão</span></div>'+
-        '<div style="font-size:13px;margin-top:4px"><b>'+esc(seat.name)+'</b></div></div>';
-    }).join('')+'</div>'+
-    '<p class="note" style="margin:0">Toque numa tela para ver grande. ● AO VIVO só aparece com transmissão de verdade.</p></div>';
+      return '<div><img id="tela-'+seat.id+'" alt="Tela de '+esc(seat.name)+'" onclick="telaGrande(\''+seat.id+'\',\''+seat.name+'\')" '+
+        'onerror="this.style.opacity=0.25" onload="this.style.opacity=1">'+
+        '<span id="selo-'+seat.id+'">sem transmissão</span><b>'+esc(seat.name)+'</b></div>';
+    }).join('')+'</div><p>Toque numa tela para ver grande. AO VIVO só aparece com transmissão de verdade.</p></details>';
 }
 function atualizarTelas(){
+  var caixa = document.getElementById('telasEquipe');
+  if (!caixa || !caixa.open) return;
   TELA_SEATS.forEach(function(seat){
     var img = document.getElementById('tela-' + seat.id);
     var selo = document.getElementById('selo-' + seat.id);
@@ -470,7 +475,7 @@ function atualizarTelas(){
       if (!selo) return;
       var lm = Date.parse(r.headers.get('last-modified') || '');
       var idade = lm ? (Date.now() - lm) / 1000 : 9999;
-      if (idade < 15) { selo.textContent = '● AO VIVO'; selo.style.background = '#e63946'; }
+      if (idade < 15) { selo.textContent = 'AO VIVO'; selo.style.background = '#e63946'; }
       else if (idade < 180) { selo.textContent = 'atualizou há pouco'; selo.style.background = '#b7791f'; }
       else { selo.textContent = 'sem transmissão'; selo.style.background = '#666'; }
     }).catch(function(){});
@@ -478,9 +483,9 @@ function atualizarTelas(){
 }
 setInterval(function(){ if (S.view === 'chat') atualizarTelas(); }, 2000);
 function telaGrande(id, nome){
-  showModal('<h3>📺 Tela de '+esc(nome)+'</h3>'+
+  showModal('<h3>Tela de '+esc(nome)+'</h3>'+
     '<img id="telaGrandeImg" src="'+TELA_BASE+'tela-'+id+'.png?t='+Date.now()+'" '+
-    'style="width:100%;border-radius:16px;border:2px solid #a6f750">'+
+    'style="width:100%;border-radius:6px;border:2px solid var(--linha)">'+
     '<p class="note">Atualizando a cada 2 segundos enquanto ele transmite.</p>'+
     '<div class="rowbtns"><button class="btn-ghost" style="flex:1" onclick="closeModal()">Fechar</button></div>');
   var iv = setInterval(function(){
@@ -498,39 +503,24 @@ function sincronizarVidaEquipe(){
     if (ideias.length) localStorage.setItem('ideiasEquipe', JSON.stringify(ideias));
   } catch(e) {}
 }
-function quadroMissoesHtml(){
-  sincronizarVidaEquipe();
-  var abertas = S.tasks.filter(function(t){ return t.status !== 'concluída'; });
-  var feitas = S.tasks.filter(function(t){ return t.status === 'concluída'; }).length;
-  if (!S.tasks.length) return '';
-  return '<div style="padding:4px 14px"><b>📌 Quadro de missões</b> · '+
-    abertas.length+' abertas · '+feitas+' entregues'+
-    abertas.slice(0,4).map(function(t){
-      var a = t.agentId ? agentById(t.agentId) : null;
-      return '<div style="font-size:13px;margin-top:3px">'+
-        (t.status==='fazendo'?'🔄':'⏳')+' '+esc(t.title)+
-        ' <span style="opacity:.75">('+(a?esc(a.name):'equipe')+')</span></div>';
-    }).join('')+'</div>';
-}
 function viewChat(){
   var act = C.activeAgents(S.agents);
   var h = header();
   var convVivos = C.guestActiveCount(S.settings.team.convidados || [], Date.now());
-  h += '<div class="chatfixo"><div class="chathead"><button class="dots" onclick="go(\'contas\')" aria-label="Voltar">‹</button><div class="stack">' +
-    act.slice(0,5).map(function(a){return avatar(a);}).join('')+'</div>' +
-    '<div style="min-width:0"><b>Conversa geral da equipe</b><br><span>'+(act.length===1?'1 agente ativo':act.length+' agentes ativos')+' · você é o dono</span></div></div>';
-  h += '<div class="actions"><button class="btn" onclick="go(\'mensageiro\')">💬 Mensageiro</button>' +
-    '<button class="btn" onclick="go(\'reuniao\')">🤝 Reunião</button>' +
-    '<button class="btn" onclick="guestFriendsModal()">👥 Convidar amigos ('+convVivos+' de '+C.GUEST_MAX+')</button>' +
-    '<button class="btn icone" onclick="alternarBuscaChat()" aria-label="Pesquisar no chat" title="Pesquisar no chat">🔍</button>' +
-    '<button class="btn icone" onclick="notificacoesModal()" aria-label="Notificações" title="Notificações">🔔</button></div>';
+  h += '<div class="chatfixo"><div class="chathead"><div class="stack">'+
+    act.slice(0,5).map(function(a){return avatar(a);}).join('')+'</div>'+
+    '<div><b>Conversa geral</b><br><span>'+(act.length===1?'1 agente ativo':act.length+' agentes ativos')+'</span></div>'+
+    '<button class="btn" onclick="timesIA()">Times de IA</button>'+
+    '<button class="btn" onclick="guestFriendsModal()">Convidar amigos ('+convVivos+' de '+C.GUEST_MAX+')</button>'+
+    '<button class="btn icone" onclick="alternarBuscaChat()" aria-label="Pesquisar na conversa" title="Pesquisar na conversa">'+ic('lupa')+'</button>'+
+    '<button class="btn icone" onclick="notificacoesModal()" aria-label="Notificações" title="Notificações">'+ic('sino')+'</button></div>';
   if (buscaChatAberta)
-    h += '<div class="buscachat"><input id="chatSearch" placeholder="🔍 Pesquisar palavra, nome ou arquivo..." value="'+esc(buscaChatTermo)+'" oninput="buscarChat(this.value)">' +
+    h += '<div class="buscachat"><input id="chatSearch" aria-label="Pesquisar na conversa" placeholder="Palavra, nome ou arquivo..." value="'+esc(buscaChatTermo)+'" oninput="buscarChat(this.value)">'+
       '<div class="resultadosbusca" id="resultadosBusca">'+resultadosBuscaHtml()+'</div></div>';
-  h += '</div>';
+  h += '</div>'+planoHtml();
   var quem = C.typingList(S.presence, S.agents, Date.now(), S.localActivity);
   h += transmissoesHtml();
-  h += quadroMissoesHtml();
+  sincronizarVidaEquipe();
   h += '<div class="chatpad" id="msgs">';
   if (!S.messages.length)
     h += '<p class="note">Mande uma missão abaixo (ex.: “criar a página para baixar o jogo”). '+
@@ -552,21 +542,22 @@ function viewChat(){
   quem.forEach(function(q){ h += presenceHtml(q); });
   h += '</div>';
   h += '<div class="composer">'+
-    '<label class="send" style="display:flex;align-items:center;justify-content:center;cursor:pointer" title="Enviar foto, vídeo ou arquivo">📎'+
+    '<label class="send" title="Enviar foto, vídeo ou arquivo">'+ic('clipe')+
     '<input type="file" style="display:none" onchange="enviarAnexo(this)"></label>'+
-    '<input id="chatInput" placeholder="Escreva como dono... (missão para a equipe)" '+
+    '<datalist id="destinos-chat"><option value="@todos ">'+agentesCadastrados().map(a=>'<option value="@'+esc(a.name)+' ">').join('')+'</datalist>'+
+    '<input id="chatInput" list="destinos-chat" aria-label="Mensagem" placeholder="Missão para a equipe, ou @nome para um agente" '+
     'onkeydown="if(event.key===\'Enter\')sendMission()">'+
-    '<button class="send" onclick="sendMission()">➤</button></div>';
+    '<button class="send" onclick="sendMission()" aria-label="Enviar">'+ic('enviar')+'</button></div>';
   return h;
 }
 function seenHtml(m){
   var quem = C.seenBy(m, S.presence, S.agents);
   if (!quem.length) return '';
-  return '<div class="seenby">👁 Visto por: <b>'+quem.map(esc).join(', ')+'</b></div>';
+  return '<div class="seenby" title="'+esc(quem.join(', '))+'">Visto por '+quem.length+'</div>';
 }
 function presenceHtml(q){
   var a = agentById(q.id);
-  var av = a ? avatar(a) : '<div class="avatar" style="background:#a6f750">'+esc(q.name.charAt(0).toUpperCase())+'</div>';
+  var av = a ? avatar(a) : boneco(q.id, q.name, '#b4e48b');
   var detail = q.detail && q.detail.length > 60 ? q.detail.slice(0,60).trim()+'…' : q.detail;
   return '<div class="msg presenca">'+av+'<div style="min-width:0">'+
     '<div class="who"><b>'+esc(q.name)+'</b></div>'+
@@ -604,7 +595,7 @@ function baixarArquivo(url, nome){
     a.download = nome;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function(){ URL.revokeObjectURL(a.href); }, 4000);
-    toast('✅ Download pronto: ' + nome);
+    toast('Download pronto: ' + nome);
   }).catch(function(){
     window.open(C.urlDownloadMidia(url, nome), '_blank');
     toast('Abri o arquivo para baixar: ' + nome);
@@ -629,7 +620,7 @@ function abrirVisualizador(url, nome){
     '<div style="display:flex;align-items:center;gap:8px;padding:12px">' +
       '<div style="flex:1;min-width:0;font-weight:900;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' +
         esc(nome) + '</div>' +
-      '<button type="button" id="vizFechar" style="' + btn + '">✕ Fechar</button></div>' +
+      '<button type="button" id="vizFechar" style="' + btn + '">Fechar</button></div>' +
     '<div id="vizPalco" style="flex:1;overflow:hidden;position:relative;touch-action:none;' +
       'display:flex;align-items:center;justify-content:center">' +
       (ehVideo
@@ -640,12 +631,12 @@ function abrirVisualizador(url, nome){
     '</div>' +
     '<div style="display:flex;align-items:center;justify-content:center;gap:8px;padding:12px;flex-wrap:wrap">' +
       (ehVideo ? '' :
-        '<button type="button" id="vizMenos" style="' + btn + '">➖ Diminuir zoom</button>' +
+        '<button type="button" id="vizMenos" style="' + btn + '">Diminuir zoom</button>' +
         '<span id="vizZoom" style="min-width:58px;text-align:center;font-weight:900">100%</span>' +
-        '<button type="button" id="vizMais" style="' + btn + '">➕ Aumentar zoom</button>' +
+        '<button type="button" id="vizMais" style="' + btn + '">Aumentar zoom</button>' +
         '<button type="button" id="vizNormal" style="' + btn + '">Tamanho normal</button>') +
       '<button type="button" id="vizBaixar" style="' + btn +
-        ';background:#a6f750;color:#10240a;border-color:#a6f750">⬇️ Download</button>' +
+        ';background:#b4e48b;color:#14232a">Download</button>' +
     '</div>' +
     (ehVideo ? '' : '<div style="text-align:center;padding:0 12px 14px;opacity:.85;font-size:14px">' +
       'Zoom com dois dedos ou nos botões · arraste a imagem ampliada · toque duas vezes para ampliar</div>');
@@ -734,22 +725,22 @@ function anexoHtml(texto){
     .replace(/\[tela:[^\]]+\]\(https?:[^)\s]+\)/, '').trim();
   if (tela)
     return (limpo ? esc(limpo) : '') +
-      '<div style="margin-top:8px"><div style="font-weight:900">📺 Tela de '+esc(tela[1])+'</div>'+
-      '<img src="'+esc(tela[2])+'" onclick="'+cliqueVisualizador(tela[2],'tela-'+tela[1]+'.png')+'" title="Toque para visualizar com zoom" style="max-width:100%;border-radius:14px;border:2px solid #a6f750;cursor:zoom-in"></div>';
+      '<div style="margin-top:8px"><div style="font-weight:900">Tela de '+esc(tela[1])+'</div>'+
+      '<img src="'+esc(tela[2])+'" onclick="'+cliqueVisualizador(tela[2],'tela-'+tela[1]+'.png')+'" title="Toque para visualizar com zoom" style="max-width:100%;border-radius:6px;border:2px solid var(--linha);cursor:zoom-in"></div>';
   var h = limpo ? esc(limpo) : '';
   if (m) {
     var nome = m[1], url = m[2];
     if (/\.(png|jpe?g|gif|webp)$/i.test(nome))
-      h += '<div style="margin-top:8px"><img src="'+esc(url)+'" onclick="'+cliqueVisualizador(url,nome)+'" title="Toque para visualizar com zoom" style="max-width:100%;border-radius:14px;cursor:zoom-in" alt="'+esc(nome)+'"></div>' +
+      h += '<div style="margin-top:8px"><img src="'+esc(url)+'" onclick="'+cliqueVisualizador(url,nome)+'" title="Toque para visualizar com zoom" style="max-width:100%;border-radius:6px;border:2px solid var(--linha);cursor:zoom-in" alt="'+esc(nome)+'"></div>' +
         '<div style="font-size:13px;opacity:.8;margin-top:4px">Toque na imagem para visualizar, dar zoom e baixar</div>';
     else if (/\.(mp4|webm|mov)$/i.test(nome))
-      h += '<div style="margin-top:8px"><video src="'+esc(url)+'" controls style="max-width:100%;border-radius:14px"></video></div>' +
-        '<div class="msgbtns"><button type="button" onclick="'+cliqueVisualizador(url,nome)+'">▶ Abrir vídeo em tela cheia</button></div>';
+      h += '<div style="margin-top:8px"><video src="'+esc(url)+'" controls style="max-width:100%;border-radius:6px"></video></div>' +
+        '<div class="msgbtns"><button type="button" onclick="'+cliqueVisualizador(url,nome)+'">Abrir vídeo em tela cheia</button></div>';
     else if (/\.(mp3|ogg|wav|m4a)$/i.test(nome))
       h += '<div style="margin-top:8px"><audio src="'+esc(url)+'" controls style="width:100%"></audio></div>';
     h += '<div class="msgbtns"><button type="button" onclick="baixarArquivo(decodeURIComponent(\''+
       encodeURIComponent(url)+'\'),decodeURIComponent(\''+encodeURIComponent(nome)+'\'))">'+
-      '⬇️ Download '+esc(nome)+'</button></div>';
+      'Download '+esc(nome)+'</button></div>';
   }
   return h;
 }
@@ -758,10 +749,10 @@ function aprovarHtml(m){
   if (gh && m.from !== 'owner') {
     var pend = S.settings.githubPending;
     if (!pend || pend.id !== gh[1] || pend.estado !== 'aguardando')
-      return '<div style="margin-top:10px;padding:12px;border-radius:14px;background:rgba(166,247,80,.14);font-weight:800;text-align:center">🐙 Pedido de envio ao GitHub já decidido</div>';
-    return '<div style="display:flex;gap:10px;margin-top:10px">' +
-      '<button onclick="decidirGithub(\''+gh[1]+'\',true)" style="flex:1;padding:14px;border:none;border-radius:14px;background:#a6f750;color:#10240a;font-size:16px;font-weight:900">✅ Aprovar envio</button>' +
-      '<button onclick="decidirGithub(\''+gh[1]+'\',false)" style="flex:1;padding:14px;border:2px solid #f472b6;border-radius:14px;background:transparent;color:#f472b6;font-size:16px;font-weight:900">❌ Recusar</button></div>';
+      return '<div class="aviso" style="margin-top:8px">Pedido de envio ao GitHub já decidido</div>';
+    return '<div class="actions">' +
+      '<button onclick="decidirGithub(\''+gh[1]+'\',true)" class="btn-lime">Aprovar envio</button>' +
+      '<button onclick="decidirGithub(\''+gh[1]+'\',false)" class="btn">Recusar</button></div>';
   }
   if (m.from === 'owner' || m.role === 'Convidado' || /^convidado-/.test(m.agentId || '')) return '';
   var texto = String(m.text || '').trim();
@@ -772,13 +763,10 @@ function aprovarHtml(m){
     return x.from === 'owner' && String(x.text || '').indexOf('(pedido ' + id + ')') >= 0;
   });
   if (jaDecidiu)
-    return '<div style="margin-top:10px;padding:12px;border-radius:14px;background:rgba(166,247,80,.14);'+
-      'font-weight:800;text-align:center">✅ Decisão já registrada</div>';
-  return '<div style="display:flex;gap:10px;margin-top:10px">'+
-    '<button onclick="decidirAprovacao(\''+id+'\',true)" style="flex:1;padding:14px;border:none;'+
-    'border-radius:14px;background:#a6f750;color:#10240a;font-size:16px;font-weight:900">✅ Aprovar</button>'+
-    '<button onclick="decidirAprovacao(\''+id+'\',false)" style="flex:1;padding:14px;border:2px solid #f472b6;'+
-    'border-radius:14px;background:transparent;color:#f472b6;font-size:16px;font-weight:900">❌ Recusar</button></div>';
+    return '<div class="aviso" style="margin-top:8px">Decisão já registrada</div>';
+  return '<div class="actions">'+
+    '<button onclick="decidirAprovacao(\''+id+'\',true)" class="btn-lime">Aprovar</button>'+
+    '<button onclick="decidirAprovacao(\''+id+'\',false)" class="btn">Recusar</button></div>';
 }
 function decidirAprovacao(id, aprovado){
   var decididos = JSON.parse(localStorage.getItem('aprovacoesDecididas') || '[]');
@@ -786,7 +774,7 @@ function decidirAprovacao(id, aprovado){
   decididos.push(String(id));
   localStorage.setItem('aprovacoesDecididas', JSON.stringify(decididos));
   var inp = document.getElementById('chatInput');
-  if (inp) inp.value = (aprovado ? '✅ Aprovado' : '❌ Recusado') +
+  if (inp) inp.value = (aprovado ? 'Aprovado' : 'Recusado') +
     (id ? ' (pedido ' + id + ')' : '') + '. Pode seguir' + (aprovado ? '.' : ' de outro jeito.');
   sendMission();
 }
@@ -800,17 +788,18 @@ function textoSemMarcas(t){
     .replace(/\s*\[diario-sync:[^\]]+\]/g, '');
 }
 function msgHtml(m){
+  if (m.from !== 'owner' && m.role !== 'Convidado') m = Object.assign({}, m, { text:C.semEmoji(m.text) });
   if (m.from==='system' && /\[ponte-canva:([^\]]+)\]/.test(String(m.text || ''))) {
     var chaveCanva = String(m.text).match(/\[ponte-canva:([^\]]+)\]/)[1];
     var pendenteCanva = S.settings.canvaBridge.pendentes[chaveCanva];
     return '<div class="msg system" id="'+msgDomId(m)+'"><div style="flex:1"><div class="bubble">'+
       esc(textoSemMarcas(String(m.text).replace(/\s*\[ponte-canva:[^\]]+\]/,'')))+'</div>'+
       (pendenteCanva ? '<div class="seenby">'+esc(C.canvaEstadoLabel(pendenteCanva.estado))+' — quem executa é o Muse Principal, Gerente e executor do Canva; você só loga na página oficial e ele termina escondido.</div>'+
-        '<div class="msgbtns"><button onclick="pedirMuseCanva(\''+esc(chaveCanva)+'\')">🤖 Muse, faça no Canva por mim</button>'+
-        '<button onclick="abrirCanvaOficial(\''+esc(chaveCanva)+'\')">🎨 Abrir Canva oficial</button>'+
-        '<button onclick="confirmarLoginCanva(\''+esc(chaveCanva)+'\')">✅ Já loguei — Muse pode criar</button>'+
-        '<button onclick="retornoPonteCanvaModal(\''+esc(chaveCanva)+'\')">📎 Trazer resultado</button></div>'
-        : '<div class="seenby">✅ Pronto — arte já publicada na sala pelo Muse Principal</div>')+
+        '<div class="msgbtns"><button onclick="pedirMuseCanva(\''+esc(chaveCanva)+'\')">Muse, faça no Canva por mim</button>'+
+        '<button onclick="abrirCanvaOficial(\''+esc(chaveCanva)+'\')">Abrir Canva oficial</button>'+
+        '<button onclick="confirmarLoginCanva(\''+esc(chaveCanva)+'\')">Já loguei — Muse pode criar</button>'+
+        '<button onclick="retornoPonteCanvaModal(\''+esc(chaveCanva)+'\')">Trazer resultado</button></div>'
+        : '<div class="seenby">Pronto — arte já publicada na sala pelo Muse Principal</div>')+
       seenHtml(m)+'</div></div>';
   }
   if (m.from==='system' && /\[ponte-flow:([^\]]+)\]/.test(String(m.text || ''))) {
@@ -819,11 +808,11 @@ function msgHtml(m){
     return '<div class="msg system" id="'+msgDomId(m)+'"><div style="flex:1"><div class="bubble">'+
       esc(String(m.text).replace(/\s*\[ponte-flow:[^\]]+\]/,''))+'</div>'+
       (pendenteFlow ? '<div class="seenby">'+esc(C.flowEstadoLabel(pendenteFlow.estado))+' — quem executa é o Muse Principal, Gerente e executor do Flow; a sessão fica conectada e você só loga de novo se ela cair.</div>'+
-        '<div class="msgbtns"><button onclick="pedirMuseFlow(\''+esc(chaveFlow)+'\')">🤖 Muse, faça no Flow por mim</button>'+
-        '<button onclick="abrirFlowOficial(\''+esc(chaveFlow)+'\')">≋ Abrir Flow oficial conectado</button>'+
-        '<button onclick="confirmarLoginFlow(\''+esc(chaveFlow)+'\')">✅ Sessão caiu e já loguei de novo</button>'+
-        '<button onclick="retornoPonteFlowModal(\''+esc(chaveFlow)+'\')">📎 Trazer resultado</button></div>'
-        : '<div class="seenby">✅ Pronto — resultado já publicado na sala pelo Muse Principal</div>')+
+        '<div class="msgbtns"><button onclick="pedirMuseFlow(\''+esc(chaveFlow)+'\')">Muse, faça no Flow por mim</button>'+
+        '<button onclick="abrirFlowOficial(\''+esc(chaveFlow)+'\')">Abrir Flow oficial conectado</button>'+
+        '<button onclick="confirmarLoginFlow(\''+esc(chaveFlow)+'\')">Sessão caiu e já loguei de novo</button>'+
+        '<button onclick="retornoPonteFlowModal(\''+esc(chaveFlow)+'\')">Trazer resultado</button></div>'
+        : '<div class="seenby">Pronto — resultado já publicado na sala pelo Muse Principal</div>')+
       seenHtml(m)+'</div></div>';
   }
   if (m.from==='system' && /\[ponte-gemini:([^\]]+)\]/.test(String(m.text || ''))) {
@@ -831,17 +820,17 @@ function msgHtml(m){
     var pendentePonte = S.settings.geminiBridge.pendentes[chavePonte];
     return '<div class="msg system" id="'+msgDomId(m)+'"><div style="flex:1"><div class="bubble">'+
       esc(String(m.text).replace(/\s*\[ponte-gemini:[^\]]+\]/,''))+'</div>'+
-      (pendentePonte ? '<div class="msgbtns"><button onclick="copiarTextoPonteGemini(\''+esc(chavePonte)+'\')">📋 Texto pronto · Gemini</button>'+
+      (pendentePonte ? '<div class="msgbtns"><button onclick="copiarTextoPonteGemini(\''+esc(chavePonte)+'\')">Texto pronto · Gemini</button>'+
         '<button onclick="openAgent(\''+C.GEMINI_BRIDGE.id+'\')">Abrir Gemini</button>'+
         '<button onclick="retornoPonteGeminiModal(\''+esc(chavePonte)+'\')">Registrar retorno · Gemini</button></div>'
-        : '<div class="seenby">✅ Retorno do Gemini já publicado</div>')+
+        : '<div class="seenby">Retorno do Gemini já publicado</div>')+
       seenHtml(m)+'</div></div>';
   }
   if (m.from==='system')
     return '<div class="msg system" id="'+msgDomId(m)+'"><div style="flex:1"><div class="bubble">'+anexoHtml(m.text)+'</div>'+aprovarHtml(m)+'<div>'+
       (m.agentIds ? '<div class="msgbtns">'+m.agentIds.map(function(id){
         var a=agentById(id); if(!a) return '';
-        return '<button onclick="copyPrompt(\''+id+'\')">📋 Texto pronto · '+esc(a.name)+'</button>'+
+        return '<button onclick="copyPrompt(\''+id+'\')">Texto pronto · '+esc(a.name)+'</button>'+
                '<button onclick="openAgent(\''+id+'\')">Abrir '+esc(a.name)+'</button>'+
                '<button onclick="returnModal(\''+id+'\')">Registrar retorno · '+esc(a.name)+'</button>';
       }).join('')+'</div>' : '')+'</div>'+seenHtml(m)+'</div></div>';
@@ -852,14 +841,12 @@ function msgHtml(m){
     : (m.agentName || (a ? a.name : 'Agente'));
   var role = C.roleLabel(m.role || (a ? a.role : 'Agente'));
   var tag = m.from==='owner' ? '<span class="tag owner">Dono</span>'
-    : role==='Convidado' ? '<span class="tag">🎟️ Convidado</span>'
+    : role==='Convidado' ? '<span class="tag">Convidado</span>'
     : '<span class="tag'+(role==='Gerente'?' mgr':'')+'">'+esc(role)+'</span>';
   var CORES = { 'muse-principal':'#A6F750', 'muse-blitz':'#4CC9F0',
     'revisor':'#FFB703', 'testador':'#F472B6', 'visual':'#F72585' };
   var cor = CORES[m.agentId] || (a && a.name === name ? a.color : '#A6F750');
-  var av = '<div class="avatar" style="background:'+esc(cor)+'">'+
-    esc((name||'?').trim().charAt(0).toUpperCase())+
-    '<span class="dot'+(a&&a.status==='pausado'?' off':'')+'"></span></div>';
+  var av = a && a.name === name ? avatar(a) : boneco(m.agentId || 'dono', name, cor);
   return '<div class="msg'+(m.from==='owner'?' owner':'')+'" id="'+msgDomId(m)+'">'+av+'<div style="flex:1;min-width:0">'+
     '<div class="who"><b>'+esc(name)+'</b>'+tag+'<time>'+fmtTime(m.time)+'</time></div>'+
     '<div class="bubble">'+anexoHtml(textoSemMarcas(m.text))+'</div>'+aprovarHtml(m)+seenHtml(m)+'</div></div>';
@@ -933,10 +920,7 @@ function garantirHotel(){
     'style="display:block;width:100vw;height:100dvh;border:0;background:#000;' +
     '-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;outline:none" ' +
     'allow="fullscreen"></iframe>' +
-    '<button aria-label="Voltar" onclick="go(\'chat\')" ' +
-    'style="position:fixed;top:calc(8px + env(safe-area-inset-top));left:8px;z-index:81;' +
-    'width:44px;height:44px;border-radius:50%;border:1px solid rgba(255,255,255,.35);' +
-    'background:rgba(0,0,0,.45);color:#fff;font-size:22px;line-height:1">←</button>';
+    '<button id="hotelVoltar" class="btn" onclick="go(\'chat\')">' + ic('esquerda') + ' Painel</button>';
   document.body.appendChild(div);
   var frHotel = div.querySelector('iframe');
   if (frHotel) frHotel.addEventListener('load', function(){
@@ -953,7 +937,7 @@ function garantirHotel(){
 window.addEventListener('message', function(ev){
   try {
     var fr = document.getElementById('hotelFrame');
-    if (!fr || ev.source !== fr.contentWindow) return;
+    if (!fr || ev.source !== fr.contentWindow || ev.origin !== location.origin) return;
     var d = ev.data || {};
     if (d.tipo === 'hotel-foto-erro') {
       if (window.Android && Android.toast) Android.toast(String(d.texto || 'Nao consegui baixar a foto.'));
@@ -1030,17 +1014,17 @@ function receberReuniaoQuartoHotel(d){
     ata.tarefas.forEach(function(t){
       S.tasks.push({ id:C.uid(), title:t.titulo,
         desc:'Tarefa da reunião do Hotel Aurora "' + conv.titulo + '".',
-        agentId:t.agentId, agentName:t.agentName, status:'a fazer',
+        agentId:t.agentId, agentName:t.agentName, status:'a fazer', avisar:true,
         mission:t.titulo, created:Date.now(), updatedAt:Date.now() });
     });
-    if (ata.decisoes.length) { r.decisoes = ata.decisoes; r.ata = ata.ata; }
+    r.decisoes = ata.decisoes; r.ata = ata.ata || conv.ataTexto;
   }
   registrarDiario('', 'Hotel Aurora',
     'Reunião registrada na Sala: ' + conv.titulo, 'hotel');
   persistirReuniao(r);
   save(); if (screen === 'chat' || screen === 'reuniao' || screen === 'mural') render();
   syncNow(false);
-  toast('Reunião do Hotel Aurora registrada na Sala 🤝🏨');
+  toast('Reunião do Hotel Aurora registrada na Sala');
 }
 function receberAcaoAgenteHotel(d){
   if (!hotelEventoNovo(d && d.id)) return;
@@ -1061,7 +1045,7 @@ function receberAcaoAgenteHotel(d){
   save(); if (screen === 'chat' || screen === 'tarefas' || screen === 'mural') render();
   syncNow(false);
   toast('Ação do Hotel Aurora virou tarefa para @' +
-    conv.responsavelNome + ' 🏨');
+    conv.responsavelNome);
 }
 function receberPedidoHotel(ped){
   var idPedido = String(ped.id || '');
@@ -1087,7 +1071,7 @@ function receberPedidoHotel(ped){
   save(); if (screen === 'chat' || screen === 'tarefas') render();
   syncNow(false);
   toast('Pedido do Hotel Aurora virou tarefa para @' +
-    conv.responsavelNome + ' 🏨');
+    conv.responsavelNome);
 }
 // Retorno visivel do pedido do hotel: situacao da tarefa volta para
 // a fila do hotel (o jogador recebe no jogo) e, ao concluir, entra
@@ -1101,7 +1085,7 @@ function responderPedidoHotel(tarefa){
     (tarefa.agentName || 'equipe') + ').';
   if (tarefa.status === 'concluída') {
     S.messages.push({ id:C.uid(), from:'system', time:Date.now(),
-      text:'✅ Hotel Aurora · pedido concluído por @' +
+      text:'Hotel Aurora · pedido concluído por @' +
         (tarefa.agentName || 'equipe') + ': ' + tarefa.title +
         ' [hotel-agente:' + tarefa.hotelPedidoId + ']' });
     S.board.push({ id:C.uid(), agentName:tarefa.agentName || 'Equipe',
@@ -1408,7 +1392,7 @@ function resultadosBuscaHtml(){
   if (!r.length) return '<p class="note" style="margin:4px 2px">Nada encontrado para “'+esc(buscaChatTermo)+'”.</p>';
   return '<p class="note" style="margin:4px 2px">'+r.length+' resultado(s). Toque para ir até a mensagem:</p>' + r.map(function(m){
     var arquivo = (String(m.text||'').match(/\[arquivo:([^\]]+)\]/)||[])[1] || '';
-    var trecho = String(m.text||'').replace(/\[arquivo:[^\]]+\]\([^)]+\)/g, arquivo ? '📎 '+arquivo : '').replace(/\s+/g,' ').slice(0,110);
+    var trecho = String(m.text||'').replace(/\[arquivo:[^\]]+\]\([^)]+\)/g, arquivo).replace(/\s+/g,' ').slice(0,110);
     return '<button class="resultadobusca" onclick="irParaMensagem(\''+msgDomId(m)+'\')"><b>'+
       esc(m.from==='owner' ? 'Você (dono)' : (m.agentName || 'Equipe'))+'</b> · '+fmtTime(m.time)+
       '<span>'+esc(trecho)+'</span></button>';
@@ -2140,62 +2124,40 @@ window.officeTarefas = function(){
 };
 function viewTarefas(){
   var h = header();
-  h += '<div class="sec"><h2>Quadro de tarefas (Kanban)</h2><span>'+
-    S.tasks.filter(function(t){return t.status!=='concluída';}).length+
-    ' abertas</span></div>';
-  h += '<p class="note">Arraste o cartão para outra coluna ou use os botões '+
-    '<b>◀ ▶</b> (bons para voz e poucos toques). A situação sincroniza com a '+
-    'Sala da Equipe.'+
-    (kanbanRevisaoServidor === false
-      ? ' <b>Revisão</b> por enquanto sincroniza como <b>Fazendo</b> para os '+
-        'outros aparelhos, até aplicar o SQL v3.97 no Supabase.'
-      : '')+'</p>';
-  h += '<button class="btn-lime" style="width:100%" onclick="broadcastModal()">+ Nova missão para a equipe</button>';
-  h += '<div style="height:14px"></div>';
-  if (!S.tasks.length) h += '<p class="note">Nenhuma tarefa ainda. Crie uma missão e ela é dividida automaticamente conforme a função de cada agente ativo.</p>';
+  var concluidas = S.tasks.filter(function(t){ return t.status === 'concluída'; }).length;
+  h += '<div class="actions"><button class="btn-lime" onclick="editarCartao(null)">+ Nova tarefa</button>'+
+    '<button class="btn btn-azul" onclick="executarPendentes()">'+ic('tocar')+' Executar pendentes</button>'+
+    '<button class="btn" onclick="broadcastModal()">Missão para todos</button>'+
+    '<button class="btn" onclick="limparConcluidas()"'+(concluidas?'':' disabled')+'>Limpar concluídas</button></div>';
+  h += '<div class="ferramentas">'+ic('lupa')+'<input id="buscaTarefas" aria-label="Buscar tarefas" placeholder="Buscar tarefas" value="'+esc(filtroTarefas.termo)+'" oninput="filtroTarefas.termo=this.value;filtrarTarefas()">'+
+    '<select id="respTarefas" aria-label="Filtrar por responsável" onchange="filtroTarefas.quem=this.value;filtrarTarefas()"><option value="*">Todos</option><option value="">Sem responsável</option>'+
+    S.agents.map(function(a){ return '<option value="'+esc(a.id)+'">'+esc(a.name)+'</option>'; }).join('')+'</select></div>';
   h += '<div class="kanban">';
   C.kanbanAgrupar(S.tasks).forEach(function(col){
-    h += '<section class="kanban-col" aria-label="Coluna '+esc(col.titulo)+'" '+
-      'ondragover="event.preventDefault()" '+
-      'ondrop="kanbanSoltar(event,\''+col.id+'\')">'+
-      '<h3>'+esc(col.titulo)+' <span>'+col.tarefas.length+'</span></h3>';
-    if (!col.tarefas.length)
-      h += '<p class="kanban-vazia">Nada aqui</p>';
-    col.tarefas.slice().reverse().forEach(function(t){
-      var a = agentById(t.agentId);
-      var viz = C.kanbanVizinhas(t.status);
-      h += '<article class="kanban-card" draggable="true" '+
-        'ondragstart="kanbanArrastar(event,\''+t.id+'\')">'+
-        '<b>'+esc(t.title)+'</b>'+
-        (t.desc ? '<p>'+esc(textoSemMarcas(t.desc))+'</p>' : '')+
-        '<div class="row"><span class="chip">'+
-        (a ? '@'+esc(a.name)+' · '+esc(C.roleLabel(a.role))
-           : (t.agentName ? '@'+esc(t.agentName) : 'sem agente'))+
-        '</span>'+
-        (t.hotelPedidoId ? '<span class="chip">🏨 Hotel Aurora</span>' : '')+
-        (t.aguardandoAprovacao ? '<span class="chip on">⏳ aguardando aprovação ('+
-          (t.origemLiberdade==='ia'?'proposta da IA':'proposta local sem IA')+')</span>' : '')+
-        '</div><div class="row">'+
+    h += '<section class="kanban-col" aria-label="'+esc(col.titulo)+'" ondragover="event.preventDefault()" ondrop="kanbanSoltar(event,\''+col.id+'\')">'+
+      '<h3>'+esc(col.titulo)+' <span>'+col.tarefas.length+'</span></h3>'+
+      '<p class="kanban-vazia">Nada aqui</p>';
+    col.tarefas.slice().reverse().sort((a,b)=>peso(a)-peso(b)).forEach(function(t){
+      var a = agentById(t.agentId), viz = C.kanbanVizinhas(t.status), quem = a ? a.name : (t.agentName || 'Sem responsável');
+      h += '<article class="kanban-card" draggable="true" ondragstart="kanbanArrastar(event,\''+t.id+'\')" data-quem="'+esc(a ? a.id : '')+'" '+
+        'data-texto="'+esc(normalizarBusca([t.title,textoSemMarcas(t.desc),quem,t.etiquetas].join(' ')))+'">'+
+        '<b>'+esc(C.semEmoji(t.title))+'</b><p>'+esc(quem)+(t.hotelPedidoId ? ' · Hotel' : '')+'</p>'+resumoCartao(t)+
         (t.aguardandoAprovacao
-          ? '<button class="chip on" onclick="aprovarProposta(\''+t.id+'\')">✅ Aprovar</button>'+
-            '<button class="chip" onclick="recusarProposta(\''+t.id+'\')">❌ Recusar</button>'
+          ? '<p>'+(t.origemLiberdade==='ia'?'Proposta da IA':'Proposta local, sem IA')+'</p><div class="row"><button class="chip on" onclick="aprovarProposta(\''+t.id+'\')">Aprovar</button>'+
+            '<button class="chip" onclick="recusarProposta(\''+t.id+'\')">Recusar</button></div>'
           : '')+
-        (viz.anterior
-          ? '<button class="chip" aria-label="Mover para a coluna anterior" '+
-            'onclick="setTaskStatus(\''+t.id+'\',\''+viz.anterior+'\')">◀ '+esc(viz.anterior)+'</button>'
-          : '')+
-        (viz.proxima
-          ? '<button class="chip on" aria-label="Mover para a próxima coluna" '+
-            'onclick="setTaskStatus(\''+t.id+'\',\''+viz.proxima+'\')">'+esc(viz.proxima)+' ▶</button>'
-          : '')+
-        '<button class="chip" onclick="copyTaskPrompt(\''+t.id+'\')">📋 Texto pronto</button>'+
-        (a ? '<button class="chip" onclick="abrirMensageiro(\''+a.id+'\')">💬 Mensagem</button>' : '')+
-        '<button class="chip" onclick="delTask(\''+t.id+'\')">Excluir</button>'+
+        '<div class="row">'+
+        (viz.anterior ? '<button class="chip" aria-label="Voltar para '+esc(viz.anterior)+'" title="Voltar para '+esc(viz.anterior)+'" onclick="setTaskStatus(\''+t.id+'\',\''+viz.anterior+'\')">'+ic('esquerda')+'</button>' : '')+
+        '<button class="chip" onclick="editarCartao(\''+t.id+'\')">Abrir</button>'+
+        (viz.proxima ? '<button class="chip on" aria-label="Avançar para '+esc(viz.proxima)+'" title="Avançar para '+esc(viz.proxima)+'" onclick="setTaskStatus(\''+t.id+'\',\''+viz.proxima+'\')">'+ic('direita')+'</button>' : '')+
         '</div></article>';
     });
     h += '</section>';
   });
   h += '</div>';
+  h += ajuda('Arraste o cartão para outra coluna ou use as setas. <b>Executar pendentes</b> entrega as tarefas de "A fazer" às IAs com chave, uma por vez para cada agente. A situação sincroniza com a Sala da Equipe.'+
+    (kanbanRevisaoServidor === false
+      ? ' <b>Revisão</b> por enquanto sincroniza como <b>Fazendo</b> para os outros aparelhos, até aplicar o SQL v3.97 no Supabase.' : ''));
   return h;
 }
 var kanbanArrastandoId = null;
@@ -2217,35 +2179,33 @@ function abrirMensageiro(agentId){
 }
 function viewMensageiro(){
   var h = header();
-  h += '<div class="sec"><h2>💬 Mensageiro</h2><span>conversa direta com cada agente</span></div>';
-  h += '<p class="note">Mensagem direta fica guardada na Sala da Equipe e '+
+  h += '<div class="sec"><h2>Conversa direta</h2></div>';
+  h += ajuda('Mensagem direta fica guardada na Sala da Equipe e '+
     'aparece aqui nos seus aparelhos. Agente com <b>chave de resposta '+
     'automática</b> responde sozinho; sem chave, use o <b>texto pronto</b> '+
-    'e registre o retorno — nada de resposta fingida.</p>';
+    'e registre o retorno — nada de resposta fingida.');
   var cadastrados = agentesCadastrados();
   var aberto = S.mensageiroCom ? agenteCadastradoPorId(S.mensageiroCom) : null;
   if (!aberto) {
-    if (!cadastrados.length) h += '<p class="note">Nenhuma IA cadastrada ainda. Cadastre uma conta como agente para ela aparecer aqui e no quarto do Hotel Aurora.</p><div class="actions"><button class="btn-lime" style="flex:1" onclick="agentModal(null)">+ Cadastrar IA</button></div>';
+    if (!cadastrados.length) h += '<p class="note">Nenhum agente cadastrado ainda.</p><div class="actions"><button class="btn-lime" style="flex:1" onclick="agentModal(null)">+ Adicionar agente</button></div>';
     cadastrados.forEach(function(a){
       var conv = C.conversaDireta(S.messages, a.id);
       var ultima = conv[conv.length - 1];
       h += '<div class="task" style="cursor:pointer" onclick="abrirMensageiro(\''+a.id+'\')">'+
-        '<b>@'+esc(a.name)+'</b> <span class="chip">'+esc(C.roleLabel(a.role))+'</span>'+
-        '<p>'+(ultima ? esc(String(ultima.text).slice(0, 110))
-                      : 'Nenhuma conversa direta ainda. Toque para falar com ele.')+'</p>'+
-        '<div class="row"><span class="chip">'+conv.length+' mensagem(ns)</span>'+
-        (apiFor(a) || a.id === C.GEMINI_BRIDGE.id && S.settings.keys.gemini
-          ? '<span class="chip on">responde sozinho (chave no aparelho)</span>'
-          : '<span class="chip">texto pronto / retorno colado</span>')+
-        (ocupadoAgente[a.id] ? '<span class="chip on">🔄 trabalhando agora</span>' : '')+
-        (a.fila && a.fila.length ? '<span class="chip">⏳ fila: '+a.fila.length+(a.filaPausada?' pausada':'')+'</span>' : '')+
-        (a.liberdade ? '<span class="chip on">🕊️ liberdade ligada</span>' : '')+
+        '<div class="row" style="margin:0">'+avatar(a)+'<div><b>'+esc(a.name)+'</b><div class="meta">'+esc(C.roleLabel(a.role))+'</div></div></div>'+
+        '<p>'+(ultima ? esc(textoSemMarcas(C.semEmoji(ultima.text)).slice(0, 110))
+                      : 'Nenhuma mensagem ainda.')+'</p>'+
+        '<div class="row">'+
         '</div></div>';
     });
     return h;
   }
   var a = aberto;
-  h += '<div class="actions"><button class="btn" onclick="abrirMensageiro(null)">‹ Todos os agentes</button></div>';
+  h += '<div class="actions"><button class="btn" onclick="abrirMensageiro(null)">'+ic('esquerda')+' Todos</button>'+
+    '<button class="btn" onclick="copiarTextoDireta()">Texto pronto para a conta dele</button>'+
+    '<button class="btn" onclick="retornoDiretaModal()">Registrar retorno</button>'+
+    '<button class="btn" onclick="openAgent(\''+a.id+'\')">Abrir conta</button>'+
+    '<button class="btn" onclick="go(\'agentes\')">Fila e liberdade</button></div>';
   h += '<div class="sec"><h2>@'+esc(a.name)+'</h2><span>'+esc(C.roleLabel(a.role))+'</span></div>';
   var conv = C.conversaDireta(S.messages, a.id);
   if (!conv.length)
@@ -2255,20 +2215,16 @@ function viewMensageiro(){
     h += '<div class="msg'+(meu ? ' owner' : '')+'"><div style="flex:1;min-width:0">'+
       '<div class="who"><b>'+(meu ? 'Você (dono)' : esc(m.agentName || a.name))+
       '</b><time>'+fmtTime(m.time)+'</time></div>'+
-      '<div class="bubble">'+esc(m.text)+'</div></div></div>';
+      '<div class="bubble">'+esc(textoSemMarcas(meu ? m.text : C.semEmoji(m.text)))+'</div></div></div>';
   });
-  h += '<div class="composer" style="position:static;margin-top:12px">'+
+  h += '<div class="composer">'+
     '<input id="diretaInput" placeholder="Mensagem direta para @'+esc(a.name)+'..." '+
     'onkeydown="if(event.key===\'Enter\')enviarDireta()">'+
-    '<button class="send" onclick="enviarDireta()">➤</button></div>';
-  h += '<div class="actions"><button class="btn" onclick="copiarTextoDireta()">📋 Texto pronto para a conta dele</button>'+
-    '<button class="btn" onclick="retornoDiretaModal()">Registrar retorno</button>'+
-    '<button class="btn" onclick="openAgent(\''+a.id+'\')">Abrir conta</button>'+
-    '<button class="btn" onclick="go(\'agentes\')">🤖 Fila/liberdade</button></div>';
+    '<button class="send" onclick="enviarDireta()" aria-label="Enviar">'+ic('enviar')+'</button></div>';
   if (ocupadoAgente[a.id] || (a.fila && a.fila.length))
-    h += '<p class="note">'+(ocupadoAgente[a.id] ? '🔄 @'+esc(a.name)+' trabalhando agora. ' : '')+
-      (a.fila && a.fila.length ? '⏳ '+a.fila.length+' mensagem(ns) na fila'+(a.filaPausada?' (pausada)':'')+
-        ': mensagem nova entra na ordem. Mandar agora/forçar, parar e pausar ficam no Painel dos agentes.' : '')+'</p>';
+    h += '<p class="note">'+(ocupadoAgente[a.id] ? '@'+esc(a.name)+' trabalhando agora. ' : '')+
+      (a.fila && a.fila.length ? a.fila.length+' mensagem(ns) na fila'+(a.filaPausada?' (pausada)':'')+
+        ': mensagem nova entra na ordem. Mandar agora/forçar, parar e pausar ficam em Equipe, Painel,.' : '')+'</p>';
   return h;
 }
 function ultimaDiretaDoDono(agentId){
@@ -2293,8 +2249,8 @@ function enviarDireta(){
         '"\nResponda direto para ele, em português, como ' + a.name +
         ' (' + C.roleLabel(a.role) + ').' });
     if (!r.comecou)
-      toast('⏳ @' + a.name + ' está ocupado: sua mensagem entrou na fila ' +
-        '(posição ' + r.posicao + '). No Painel dos agentes dá para ' +
+      toast('@' + a.name + ' está ocupado: sua mensagem entrou na fila ' +
+        '(posição ' + r.posicao + '). No Painel da equipe dá para ' +
         'Mandar agora/forçar, parar ou pausar a fila.');
     render();
   } else if (a.id === C.GEMINI_BRIDGE.id) {
@@ -2339,7 +2295,7 @@ function salvarRetornoDireta(){
 // mural. Local sempre, para funcionar sem internet.
 var reunioesRpcOk = null; // null nao sei, true SQL aplicado, false nao
 function reuniaoParaMarca(r){
-  return '🤝 Reunião: ' + r.titulo + ' (' + r.estado + ') [reuniao-sync:' +
+  return 'Reunião: ' + r.titulo + ' (' + r.estado + ') [reuniao-sync:' +
     btoa(unescape(encodeURIComponent(JSON.stringify(r)))) + ']';
 }
 function reuniaoDaMarca(texto){
@@ -2410,15 +2366,15 @@ function carregarReunioesServidor(){
 function viewReuniao(){
   sincronizarReunioesDaSala();
   var h = header();
-  h += '<div class="sec"><h2>🤝 Reunião da equipe</h2><span>'+
+  h += '<div class="sec"><h2>Reunião da equipe</h2><span>'+
     S.reunioes.filter(function(r){ return r.estado !== 'encerrada'; }).length+
     ' aberta(s)</span></div>';
-  h += '<p class="note">Crie a reunião, chame os agentes, inicie e encerre '+
+  h += ajuda('Crie a reunião, chame os agentes, inicie e encerre '+
     'com a ata: linhas <b>Decisão: ...</b> viram decisões e <b>Tarefa: '+
     '@Nome fazer ...</b> viram tarefas no quadro, com responsável. A ata '+
     'vai para o mural e a reunião fica guardada na Sala da Equipe'+
     (reunioesRpcOk === false
-      ? ' (pela conversa da Sala, até aplicar o SQL v3.97).' : '.')+'</p>';
+      ? ' (pela conversa da Sala, até aplicar o SQL v3.97).' : '.'));
   h += '<div class="card"><label>Título da reunião</label>'+
     '<input id="reu_titulo" placeholder="Ex.: Planejar a página do jogo">'+
     '<label>Pauta (o que vão decidir)</label>'+
@@ -2428,7 +2384,7 @@ function viewReuniao(){
       return '<label style="display:flex;gap:6px;align-items:center;margin:0">'+
         '<input type="checkbox" class="reu_part" value="'+a.id+'" checked '+
         'style="width:auto"> @'+esc(a.name)+'</label>';
-    }).join('')+'</div>'+(agentesCadastrados().length ? '' : '<p class="note">Nenhuma IA cadastrada ainda.</p><div class="actions"><button class="btn-lime" style="flex:1" onclick="agentModal(null)">+ Cadastrar IA</button></div>')+
+    }).join('')+'</div>'+(agentesCadastrados().length ? '' : '<p class="note">Nenhuma IA cadastrada ainda.</p><div class="actions"><button class="btn-lime" style="flex:1" onclick="agentModal(null)">+ Adicionar agente</button></div>')+
     '<div class="actions"><button class="btn-lime" style="flex:1" onclick="criarReuniao()">Criar reunião</button></div></div>';
   S.reunioes.slice().sort(function(x,y){
       return (y.criadaEm||0)-(x.criadaEm||0); }).forEach(function(r){
@@ -2441,10 +2397,10 @@ function viewReuniao(){
       (r.ata ? '<p style="white-space:pre-wrap">'+esc(r.ata)+'</p>' : '')+
       '<div class="row">'+
       (r.estado === 'agendada'
-        ? '<button class="chip on" onclick="iniciarReuniao(\''+r.id+'\')">▶ Iniciar reunião</button>' : '')+
+        ? '<button class="chip on" onclick="iniciarReuniao(\''+r.id+'\')">Iniciar reunião</button>' : '')+
       (r.estado !== 'encerrada'
-        ? '<button class="chip" onclick="encerrarReuniaoModal(\''+r.id+'\')">⏹ Encerrar com ata</button>' : '')+
-      '<button class="chip" onclick="copiarConviteReuniao(\''+r.id+'\')">📋 Chamar participantes</button>'+
+        ? '<button class="chip" onclick="encerrarReuniaoModal(\''+r.id+'\')">Encerrar com ata</button>' : '')+
+      '<button class="chip" onclick="copiarConviteReuniao(\''+r.id+'\')">Chamar participantes</button>'+
       '</div></div>';
   });
   if (!S.reunioes.length)
@@ -2462,20 +2418,20 @@ function criarReuniao(){
     participantes:participantes }, agentesCadastrados());
   S.reunioes.push(r);
   S.messages.push({ id:C.uid(), from:'system', time:Date.now(),
-    text:'🤝 Reunião criada: ' + r.titulo + ' (agendada). Participantes: ' +
+    text:'Reunião criada: ' + r.titulo + ' (agendada). Participantes: ' +
       participantes.map(function(id){
         var a = agentById(id); return a ? '@'+a.name : id; }).join(', ') +
       (r.pauta ? '. Pauta: ' + r.pauta : '') });
   persistirReuniao(r);
   render(); syncNow(false);
-  toast('Reunião criada 🤝');
+  toast('Reunião criada');
 }
 function iniciarReuniao(id){
   var r = S.reunioes.find(function(x){ return x.id === id; });
   var res = C.reuniaoTransicao(r, 'iniciar');
   if (!res.ok) { toast(res.erro); return; }
   S.messages.push({ id:C.uid(), from:'system', time:Date.now(),
-    text:'🤝 Reunião começou: ' + r.titulo + '. Pauta: ' +
+    text:'Reunião começou: ' + r.titulo + '. Pauta: ' +
       (r.pauta || 'sem pauta escrita') +
       '. Participantes, falem na conversa chamando pelo @nome.' });
   persistirReuniao(r);
@@ -2484,7 +2440,7 @@ function iniciarReuniao(id){
 function encerrarReuniaoModal(id){
   var r = S.reunioes.find(function(x){ return x.id === id; });
   if (!r) return;
-  showModal('<h3>⏹ Encerrar: '+esc(r.titulo)+'</h3>'+
+  showModal('<h3>Encerrar: '+esc(r.titulo)+'</h3>'+
     '<div class="sub">Escreva uma linha por item. <b>Decisão: ...</b> vira '+
     'decisão da ata. <b>Tarefa: @Nome fazer ...</b> vira tarefa no quadro '+
     'para esse agente. O resto entra como nota da ata.</div>'+
@@ -2504,7 +2460,7 @@ function encerrarReuniao(id){
   ata.tarefas.forEach(function(t){
     S.tasks.push({ id:C.uid(), title:t.titulo,
       desc:'Tarefa gerada na reunião "' + r.titulo + '".',
-      agentId:t.agentId, agentName:t.agentName, status:'a fazer',
+      agentId:t.agentId, agentName:t.agentName, status:'a fazer', avisar:true,
       mission:t.titulo, created:Date.now(), updatedAt:Date.now() });
   });
   S.messages.push({ id:C.uid(), from:'system', time:Date.now(),
@@ -2514,14 +2470,14 @@ function encerrarReuniao(id){
   persistirReuniao(r);
   closeModal(); render(); syncNow(false);
   toast('Reunião encerrada: ata no mural e ' + ata.tarefas.length +
-    ' tarefa(s) no quadro 🤝');
+    ' tarefa(s) no quadro');
 }
 function copiarConviteReuniao(id){
   var r = S.reunioes.find(function(x){ return x.id === id; });
   if (!r) return;
   var nomes = (r.participantes || []).map(function(pid){
     var a = agentById(pid); return a ? '@'+a.name : pid; }).join(', ');
-  copyText('🤝 Reunião da equipe: ' + r.titulo + ' (' + r.estado + ')\n' +
+  copyText('Reunião da equipe: ' + r.titulo + ' (' + r.estado + ')\n' +
     'Participantes: ' + nomes + '\nPauta: ' + (r.pauta || '-') +
     '\nEntrem na Sala da Equipe, leiam a conversa e respondam chamando ' +
     'pelo @nome. Decisões e tarefas saem na ata ao encerrar.',
@@ -2529,78 +2485,64 @@ function copiarConviteReuniao(id){
 }
 
 
-/* ---------- v3.98: Painel dos agentes (liberdade/fila/projeto) ---------- */
+/* ---------- v3.98: Painel da equipe (liberdade/fila/projeto) ---------- */
 function viewAgentes(){
   sincronizarDiarioDaSala();
   var h = header();
-  h += '<div class="sec"><h2>🤖 Painel dos agentes</h2><span>liberdade · fila · projeto · diário</span></div>';
-  h += '<p class="note"><b>Liberdade</b> ligada: o agente cria até <b>10 tarefas ' +
-    'próprias</b> a partir da missão ou do objetivo que você escrever. Com chave do ' +
-    'provedor, quem propõe é a <b>IA de verdade</b>; sem chave, são <b>propostas ' +
-    'locais do aplicativo, rotuladas</b>, aguardando sua aprovação — nada de IA fingida. ' +
-    '<b>Fila</b>: mensagem para agente ocupado espera na ordem; <b>Mandar agora/forçar</b> ' +
-    'passa na frente, <b>Parar</b> para o trabalho atual sem pausar a fila e ' +
-    '<b>Pausar/Retomar</b> segura ou libera a fila. Os <b>passos públicos</b> mostram ' +
-    'o que o agente está fazendo (não é o raciocínio privado do modelo).</p>';
-  if (!agentesCadastrados().length) h += '<p class="note">Nenhuma IA cadastrada ainda. Cadastre uma conta como agente para liberar liberdade, fila e boneco no quarto.</p><div class="actions"><button class="btn-lime" style="flex:1" onclick="agentModal(null)">+ Cadastrar IA</button></div>';
+  h += planoHtml()+filaHtml()+consumoHtml();
+  h += ajuda('<b>Liberdade</b> ligada: o agente cria até <b>10 tarefas próprias</b> a partir da missão ou do objetivo que você escrever. Com chave do '+
+    'provedor, quem propõe é a <b>IA de verdade</b>; sem chave, são <b>propostas locais do aplicativo, rotuladas</b>, aguardando sua aprovação. '+
+    '<b>Fila</b>: mensagem para agente ocupado espera na ordem; <b>Mandar agora</b> passa na frente, <b>Parar agora</b> para o trabalho atual sem pausar a fila e '+
+    '<b>Pausar fila</b> segura os próximos. Os <b>passos</b> mostram o que o agente está fazendo, não o raciocínio privado do modelo.');
+  if (!agentesCadastrados().length) h += '<p class="note">Nenhum agente cadastrado ainda.</p><div class="actions"><button class="btn-lime" style="flex:1" onclick="agentModal(null)">+ Adicionar agente</button></div>';
   agentesCadastrados().forEach(function(a){
     C.normalizarAgenteV398(a);
     var prov = provedorDoAgente(a);
     var comChave = !!apiFor(a);
     var propostas = S.tasks.filter(function(t){
       return t.agentId === a.id && t.aguardandoAprovacao; });
-    h += '<div class="task"><b>@'+esc(a.name)+'</b> <span class="chip">'+
-      esc(C.roleLabel(a.role))+'</span> '+
-      '<span class="chip'+(comChave?' on':'')+'">'+
-      (prov ? esc(C.PROVEDORES_API[prov].nome) +
-        (comChave ? ' · responde sozinho' : ' · sem chave (texto pronto)')
-            : 'sem provedor (texto pronto)')+'</span> '+
-      (ocupadoAgente[a.id] ? '<span class="chip on">🔄 trabalhando agora</span>'
-                            : '<span class="chip">livre</span>')+
-      (a.filaPausada ? '<span class="chip">⏸ fila pausada</span>' : '');
-    if (prov) h += '<p>Modelo: <b>'+esc(modeloDoAgente(a, prov) || '(falta em Ajustes)')+
-      '</b> · raciocínio: <b>'+esc(nivelDoAgente(a, prov))+'</b></p>';
+    h += '<div class="task"><div class="row" style="margin:0">'+avatar(a)+'<div><b>'+esc(a.name)+'</b><div class="meta">'+
+      (ocupadoAgente[a.id] ? 'Trabalhando agora' : 'Livre')+(a.filaPausada ? ', fila pausada' : '')+'. '+
+      (comChave ? 'Responde sozinho pelo '+esc(C.PROVEDORES_API[prov].nome)+', modelo '+esc(modeloDoAgente(a, prov) || 'a definir em Ajustes')+', raciocínio '+esc(nivelDoAgente(a, prov))+'.'
+        : 'Sem chave de IA: use o texto pronto.')+'</div></div></div>';
     h += '<div class="actions">'+
-      '<button class="btn'+(a.liberdade?'':'-ghost')+'" style="flex:1" onclick="alternarLiberdade(\''+a.id+'\')">🕊️ Liberdade: '+(a.liberdade?'LIGADA':'desligada')+'</button>'+
-      '<button class="btn" style="flex:1" onclick="abrirMensageiro(\''+a.id+'\')">💬 Mensagem</button></div>';
-    h += '<label>Objetivo para ele criar tarefas próprias (até 10)</label>'+
-      '<input id="obj_'+a.id+'" placeholder="Ex.: deixar a página do jogo pronta para baixar">'+
-      '<div class="actions"><button class="btn-lime" style="flex:1" onclick="criarTarefasObjetivo(\''+a.id+'\')">🕊️ Criar tarefas próprias</button></div>';
+      '<button class="btn'+(a.liberdade?'-lime':'')+'" aria-pressed="'+!!a.liberdade+'" onclick="alternarLiberdade(\''+a.id+'\')">Liberdade: '+(a.liberdade?'ligada':'desligada')+'</button>'+
+      '<button class="btn" onclick="abrirMensageiro(\''+a.id+'\')">Mensagem</button>'+
+      '<button class="btn" onclick="pararAgente(\''+a.id+'\')"'+(ocupadoAgente[a.id]?'':' disabled')+'>Parar agora</button>'+
+      '<button class="btn" onclick="alternarPausaFila(\''+a.id+'\')">'+(a.filaPausada ? 'Retomar fila' : 'Pausar fila')+'</button></div>';
+    h += '<div class="ferramentas"><input id="obj_'+a.id+'" aria-label="Objetivo para '+esc(a.name)+'" placeholder="Objetivo para ele criar até 10 tarefas próprias">'+
+      '<button class="btn" onclick="criarTarefasObjetivo(\''+a.id+'\')">Criar tarefas</button></div>';
     if (propostas.length) {
-      h += '<p><b>⏳ Aguardando sua aprovação ('+propostas.length+'):</b></p>';
+      h += '<p><b>Aguardando sua aprovação ('+propostas.length+'):</b></p>';
       propostas.forEach(function(t){
         h += '<div class="row" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0">'+
           '<span style="flex:1;min-width:180px">'+esc(t.title)+
           ' <span class="chip">'+(t.origemLiberdade==='ia'?'proposta da IA':'proposta local sem IA')+'</span></span>'+
-          '<button class="chip on" onclick="aprovarProposta(\''+t.id+'\')">✅ Aprovar</button>'+
-          '<button class="chip" onclick="recusarProposta(\''+t.id+'\')">❌ Recusar</button></div>';
+          '<button class="chip on" onclick="aprovarProposta(\''+t.id+'\')">Aprovar</button>'+
+          '<button class="chip" onclick="recusarProposta(\''+t.id+'\')">Recusar</button></div>';
       });
     }
-    h += '<div class="actions">'+
-      '<button class="btn" style="flex:1" onclick="pararAgente(\''+a.id+'\')">⏹ Parar agora (fila continua)</button>'+
-      '<button class="btn" style="flex:1" onclick="alternarPausaFila(\''+a.id+'\')">'+
-      (a.filaPausada ? '▶ Retomar fila' : '⏸ Pausar fila')+'</button></div>';
     if (a.fila.length) {
-      h += '<p><b>⏳ Fila ('+a.fila.length+'):</b></p>';
+      h += '<p><b>Fila ('+a.fila.length+'):</b></p>';
       a.fila.forEach(function(item, i){
         h += '<div class="row" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0">'+
           '<span style="flex:1;min-width:180px">'+(i+1)+'. '+esc(String(item.texto).slice(0,110))+
           (item.forcado ? ' <span class="chip on">forçado</span>' : '')+
           (item.direta ? ' <span class="chip">mensageiro</span>' : '')+'</span>'+
-          '<button class="chip on" onclick="mandarAgoraFila(\''+a.id+'\',\''+item.id+'\')">⚡ Mandar agora/forçar</button>'+
+          '<button class="chip on" onclick="mandarAgoraFila(\''+a.id+'\',\''+item.id+'\')">Mandar agora</button>'+
           '<button class="chip" onclick="removerItemFila(\''+a.id+'\',\''+item.id+'\')">Tirar</button></div>';
       });
-    } else h += '<p class="note">Fila vazia.</p>';
+    }
     if (a.passos.length)
-      h += '<p><b>Passos públicos:</b><br>'+a.passos.slice().reverse().map(function(passo){
-        return '· '+esc(passo.texto)+' <span style="opacity:.7">'+fmtTime(passo.time)+'</span>';
+      h += '<p><b>Passos:</b><br>'+a.passos.slice().reverse().map(function(passo){
+        return esc(passo.texto)+' <span style="opacity:.7">'+fmtTime(passo.time)+'</span>';
       }).join('<br>')+'</p>';
     h += '</div>';
   });
-  h += projetoHtml();
-  h += diarioHtml();
   return h;
 }
+function viewProjeto(){ return header()+projetoHtml(); }
+function viewDiario(){ sincronizarDiarioDaSala(); return header()+diarioHtml(); }
 function criarTarefasObjetivo(agentId){
   var a = agenteCadastradoPorId(agentId); if (!a) return;
   var campo = document.getElementById('obj_' + agentId);
@@ -2608,7 +2550,7 @@ function criarTarefasObjetivo(agentId){
   if (!objetivo) { toast('Escreva o objetivo primeiro'); return; }
   if (!a.liberdade) {
     a.liberdade = true; save();
-    toast('🕊️ Liberdade de @' + a.name + ' ligada para criar as tarefas');
+    toast('Liberdade de @' + a.name + ' ligada para criar as tarefas');
   }
   criarTarefasLiberdade(a, objetivo, false);
 }
@@ -2617,21 +2559,23 @@ function criarTarefasObjetivo(agentId){
 function projetoHtml(){
   var pr = S.projeto || { nome:'', arquivos:[] };
   var temPasta = typeof window.showDirectoryPicker === 'function';
-  var h = '<div class="sec"><h2>📁 Projeto e arquivos</h2><span>só o que você escolher</span></div>';
-  h += '<div class="card"><p class="note">Vincule um projeto pelo <b>nome</b> e ' +
+  var h = '<div class="sec"><h2>Projeto e arquivos</h2></div>';
+  h += ajuda('Vincule um projeto pelo <b>nome</b> e ' +
     'escolha a <b>pasta ou os arquivos</b> no seletor do navegador. O aplicativo lê ' +
     '<b>só os arquivos escolhidos</b> (trecho de texto, sem arquivo de senha/chave) e ' +
     'usa como contexto nas respostas. Ele <b>não acessa seu computador sozinho</b> e ' +
     'não roda programa nenhum: para Claude Code, Codex, Antigravity, Ollama ou ' +
-    'LM Studio, ele monta o <b>texto pronto</b> para você colar lá.</p>';
+    'LM Studio, ele monta o <b>texto pronto</b> para você colar lá.')+'<div class="card">';
+  if (temPasta) h += '<label>Entrega web em pasta nova<input id="objetivo-projeto" maxlength="1000" placeholder="O que a equipe deve criar?"></label>'+
+    '<button class="btn" onclick="criarProjeto()">Dividir arquivos, testar e revisar</button><p class="note">Até três versões. Testes estáticos de HTML, referências e JSON. Os agentes recebem o código da entrega. Revise antes de abrir.</p><p>'+esc(pr.andamento || '')+'</p>';
   h += '<label>Nome do projeto vinculado</label>'+
     '<input id="proj_nome" value="'+esc(pr.nome || '')+'" placeholder="Ex.: Agentes Superior">'+
     '<div class="actions"><button class="btn" style="flex:1" onclick="salvarNomeProjeto()">Salvar nome do projeto</button></div>';
   h += '<div class="actions">'+
     (temPasta
-      ? '<button class="btn-lime" style="flex:1" onclick="escolherPastaProjeto()">📂 Escolher pasta do projeto</button>'
-      : '<button class="btn" style="flex:1" onclick="toast(\'Este navegador/aparelho não tem seletor de pasta. Use Escolher arquivos.\')">📂 Pasta: não disponível aqui</button>')+
-    '<label class="btn" style="flex:1;text-align:center;cursor:pointer">📄 Escolher arquivos'+
+      ? '<button class="btn-lime" style="flex:1" onclick="escolherPastaProjeto()">Escolher pasta do projeto</button>'
+      : '<button class="btn" style="flex:1" onclick="toast(\'Este navegador/aparelho não tem seletor de pasta. Use Escolher arquivos.\')">Pasta: não disponível aqui</button>')+
+    '<label class="btn" style="flex:1;text-align:center;cursor:pointer">Escolher arquivos'+
     '<input type="file" multiple style="display:none" onchange="escolherArquivosProjeto(this)"></label></div>';
   if (pr.nome || (pr.arquivos || []).length) {
     h += '<p>Projeto: <b>'+esc(pr.nome || '(sem nome)')+'</b> · '+
@@ -2639,20 +2583,20 @@ function projetoHtml(){
       (pr.vinculadoEm ? ' · vinculado em '+fmtWhen(pr.vinculadoEm).replace('última abertura ','') : '')+'</p>';
     (pr.arquivos || []).forEach(function(arq, i){
       h += '<div class="row" style="display:flex;gap:6px;align-items:center;margin:4px 0">'+
-        '<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">📄 '+esc(arq.nome)+'</span>'+
+        '<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(arq.nome)+'</span>'+
         '<span class="chip">'+Math.max(1, Math.round((arq.tamanho || 0)/1024))+' KB</span>'+
         '<button class="chip" onclick="removerArquivoProjeto('+i+')">Tirar</button></div>';
     });
     h += '<div class="actions"><button class="btn" style="flex:1" onclick="alternarContextoProjeto()">'+
-      (pr.usarContexto === false ? '▶ Usar projeto como contexto: desligado'
-                                : '⏸ Usar projeto como contexto: ligado')+'</button>'+
-      '<button class="btn-ghost" style="flex:1;color:var(--danger)" onclick="desvincularProjeto()">Desvincular projeto</button></div>';
+      (pr.usarContexto === false ? 'Usar projeto como contexto: desligado'
+                                : 'Usar projeto como contexto: ligado')+'</button>'+
+      '<button class="btn-ghost" style="flex:1;color:var(--perigo)" onclick="desvincularProjeto()">Desvincular projeto</button></div>';
   }
   h += '<label>Objetivo para o texto pronto (Claude Code, Codex, Antigravity, Ollama, LM Studio)</label>'+
     '<input id="cli_objetivo" placeholder="Ex.: corrigir o botão de baixar e testar">'+
     '<div class="actions" style="flex-wrap:wrap">'+
     C.FERRAMENTAS_CLI.map(function(f){
-      return '<button class="btn" onclick="copiarTextoCli(\''+f.id+'\')">📋 '+esc(f.nome)+'</button>';
+      return '<button class="btn" onclick="copiarTextoCli(\''+f.id+'\')">'+esc(f.nome)+'</button>';
     }).join('')+'</div>';
   h += '<p class="note">Ollama/LM Studio respondendo <b>sozinhos aqui</b>: em Ajustes → ' +
     'Outra API compatível, cole o endereço do seu computador na rede ' +
@@ -2667,13 +2611,14 @@ function salvarNomeProjeto(){
   S.projeto.vinculadoEm = Date.now();
   registrarDiario('', 'Dono', 'Projeto vinculado: ' + (S.projeto.nome || '(sem nome)'), 'projeto');
   save(); render(); syncNow(false);
-  toast('📁 Projeto vinculado: ' + (S.projeto.nome || 'sem nome'));
+  toast('Projeto vinculado: ' + (S.projeto.nome || 'sem nome'));
 }
 function guardarArquivosEscolhidos(lista){
   // lista: [{nome, tamanho, trecho}] ja lidos do seletor
   var aceitos = lista.filter(function(arq){
     return C.arquivoTextoSeguro(arq.nome, arq.tamanho); }).slice(0, 30);
   var recusados = lista.length - aceitos.length;
+  pastaProjeto = null;
   S.projeto.arquivos = aceitos.map(function(arq){
     return { nome:String(arq.nome).slice(0, 160), tamanho:arq.tamanho || 0,
       trecho:String(arq.trecho || '').slice(0, 8000), quando:Date.now() };
@@ -2685,7 +2630,7 @@ function guardarArquivosEscolhidos(lista){
     aceitos.length + ' lido(s)' +
     (recusados ? ', ' + recusados + ' recusado(s) (grande, binário ou sensível)' : '') + '.', 'projeto');
   save(); render(); syncNow(false);
-  toast('📁 ' + aceitos.length + ' arquivo(s) do projeto guardado(s) como contexto' +
+  toast(aceitos.length + ' arquivo(s) do projeto guardado(s) como contexto' +
     (recusados ? ' · ' + recusados + ' recusado(s) por segurança/tamanho' : ''));
 }
 function escolherArquivosProjeto(input){
@@ -2715,6 +2660,7 @@ function escolherPastaProjeto(){
     return;
   }
   window.showDirectoryPicker().then(function(pasta){
+    if (projetoAtual) return;
     S.projeto.nome = pasta.name;
     var lidos = [];
     function varrer(handle, prefixo, profundidade){
@@ -2748,6 +2694,7 @@ function escolherPastaProjeto(){
     }
     return varrer(pasta, '', 0).then(function(){
       guardarArquivosEscolhidos(lidos);
+      pastaProjeto = pasta;
     });
   }).catch(function(e){
     if (e && e.name !== 'AbortError')
@@ -2761,10 +2708,12 @@ function removerArquivoProjeto(i){
 function alternarContextoProjeto(){
   S.projeto.usarContexto = S.projeto.usarContexto === false;
   save(); render();
-  toast(S.projeto.usarContexto ? '📁 Projeto entra como contexto nas respostas'
-                               : '📁 Projeto fora do contexto por enquanto');
+  toast(S.projeto.usarContexto ? 'Projeto entra como contexto nas respostas'
+                               : 'Projeto fora do contexto por enquanto');
 }
 function desvincularProjeto(){
+  if (projetoAtual) interromper(projetoAtual);
+  pastaProjeto = null;
   S.projeto = { nome:'', arquivos:[], usarContexto:true, vinculadoEm:null };
   registrarDiario('', 'Dono', 'Projeto desvinculado.', 'projeto');
   save(); render(); syncNow(false); toast('Projeto desvinculado');
@@ -2779,26 +2728,26 @@ function copiarTextoCli(ferramentaId){
     arquivos:(S.projeto.arquivos || []).map(function(a){ return a.nome; })
   });
   var f = C.FERRAMENTAS_CLI.find(function(x){ return x.id === ferramentaId; });
-  copyText(texto, '📋 Texto pronto para ' + (f ? f.nome : 'a ferramenta') +
+  copyText(texto, 'Texto pronto para ' + (f ? f.nome : 'a ferramenta') +
     ' copiado — cole lá no seu computador');
 }
 /* Diario, memoria adaptativa e compactar conversa */
 function diarioHtml(){
-  var h = '<div class="sec"><h2>📓 Diário e memória</h2><span>sincronizado na Sala</span></div>';
-  h += '<div class="card"><p class="note">O <b>diário</b> guarda anotação curta do ' +
+  var h = '<div class="sec"><h2>Diário e memória</h2></div>';
+  h += ajuda('O <b>diário</b> guarda anotação curta do ' +
     'trabalho (quem fez, o que aprovou, o que falhou) neste aparelho e <b>sincroniza ' +
     'na Sala da Equipe</b>. A <b>memória adaptativa</b> junta diário recente, tarefas ' +
     'abertas e o resumo da conversa, e entra como contexto em cada resposta automática. ' +
     '<b>Compactar conversa</b> resume as mensagens antigas aqui mesmo (resumo local, ' +
-    'sem fingir IA) e mantém as últimas inteiras.</p>';
+    'sem fingir IA) e mantém as últimas inteiras.')+'<div class="card">';
   if (S.resumoConversa && S.resumoConversa.texto)
-    h += '<p class="note">🧾 Último resumo: '+esc(S.resumoConversa.texto.slice(0, 300))+'</p>';
-  h += '<div class="actions"><button class="btn-lime" style="flex:1" onclick="compactarConversaAgora()">🧾 Compactar conversa agora</button></div>';
+    h += '<p class="note">Último resumo: '+esc(S.resumoConversa.texto.slice(0, 300))+'</p>';
+  h += '<div class="actions"><button class="btn-lime" style="flex:1" onclick="compactarConversaAgora()">Compactar conversa agora</button></div>';
   h += '<label>Anotar no diário</label><input id="diario_texto" placeholder="Ex.: página aprovada, falta testar no celular">'+
-    '<div class="actions"><button class="btn" style="flex:1" onclick="anotarDiario()">📓 Anotar no diário</button></div>';
+    '<div class="actions"><button class="btn" style="flex:1" onclick="anotarDiario()">Anotar no diário</button></div>';
   if (!S.diario.length) h += '<p class="note">Diário vazio ainda.</p>';
   S.diario.slice().reverse().slice(0, 20).forEach(function(e){
-    h += '<p>· '+(e.agentName ? '<b>'+esc(e.agentName)+':</b> ' : '')+esc(e.texto)+
+    h += '<p>'+(e.agentName ? '<b>'+esc(e.agentName)+':</b> ' : '')+esc(e.texto)+
       ' <span style="opacity:.7">'+fmtTime(e.time)+'</span></p>';
   });
   h += '</div>';
@@ -2809,7 +2758,7 @@ function anotarDiario(){
   var texto = campo ? campo.value.trim() : '';
   if (!texto) { toast('Escreva a anotação'); return; }
   registrarDiario('', 'Dono', texto, 'dono');
-  save(); render(); syncNow(false); toast('📓 Anotado no diário e sincronizando na Sala');
+  save(); render(); syncNow(false); toast('Anotado no diário e sincronizando na Sala');
 }
 function compactarConversaAgora(){
   var r = C.compactarConversa(S.messages, { manterUltimas:20 });
@@ -2828,47 +2777,39 @@ function compactarConversaAgora(){
   registrarDiario('', 'Dono', 'Conversa compactada: ' + r.compactadas +
     ' mensagens antigas viraram resumo local.', 'memoria');
   save(); render(); syncNow(false);
-  toast('🧾 Conversa compactada: ' + r.compactadas +
+  toast('Conversa compactada: ' + r.compactadas +
     ' mensagens antigas viraram resumo; as últimas 20 ficaram inteiras');
 }
 
 function viewMural(){
   var h = header();
   h += '<div class="sec"><h2>Mural da equipe</h2><span>'+(S.board.length===1?'1 resultado':S.board.length+' resultados')+'</span></div>';
-  h += '<p class="note">Resultados, endereços e arquivos que os agentes publicam — <b>todos veem tudo aqui</b>. '+
-    (teamConfigured() ? 'Ligado à sala da equipe segura (cada funcionário com a credencial dele).'
-                       : 'Por enquanto só neste aparelho: ligue a sala em Ajustes, na parte Sala da Equipe, para compartilhar.')+'</p>';
-  h += '<button class="btn-lime" style="width:100%" onclick="boardModal()">+ Publicar no mural</button><div style="height:14px"></div>';
-  h += '<div class="sec"><h2>💡 Cantinho de ideias</h2><span>melhorias da equipe</span></div>'+
-    '<p class="note">Cada funcionário deixa ideias de melhoria aqui. O Gerente junta, '+
-    'aplica o que der e pede sua aprovação com botão para o resto.</p>'+
-    '<button class="btn" style="width:100%" onclick="ideiaModal()">💡 Deixar uma ideia</button><div style="height:14px"></div>';
-  if (!S.board.length) h += '<p class="note">Mural vazio. Quando um agente terminar algo, o resultado entra aqui (pelo crachá dele, pela sala da equipe, ou publicado por você).</p>';
+  h += '<div class="actions"><button class="btn-lime" onclick="boardModal()">+ Publicar no mural</button><button class="btn" onclick="ideiaModal()">Deixar uma ideia</button></div>';
+  if (!S.board.length) h += '<p class="note">Mural vazio. O que os agentes terminarem aparece aqui.</p>';
   S.board.slice().sort(function(x,y){return (y.time||0)-(x.time||0);}).forEach(function(b){
     var a = b.agentId ? agentById(b.agentId) : null;
     var midiaMural = '';
     if (b.link && C.ehImagemMidia(b.link))
       midiaMural = '<div style="margin-top:8px"><img src="'+esc(b.link)+'" onclick="'+
         cliqueVisualizador(b.link, C.nomeArquivoMidia(b.link,''))+
-        '" title="Toque para visualizar com zoom" style="max-width:100%;border-radius:14px;cursor:zoom-in"></div>';
+        '" title="Toque para visualizar com zoom" style="max-width:100%;border-radius:6px;border:2px solid var(--linha);cursor:zoom-in"></div>';
     else if (b.link && C.ehVideoMidia(b.link))
       midiaMural = '<div style="margin-top:8px"><video src="'+esc(b.link)+
-        '" controls style="max-width:100%;border-radius:14px"></video></div>';
-    h += '<div class="task"><b>'+esc(b.title||'Resultado')+'</b>'+
-      (b.text?'<p>'+esc(b.text)+'</p>':'')+midiaMural+
-      '<div class="row"><span class="chip">'+esc(b.agentName||(a?a.name:'Dono'))+'</span>'+
-      '<span class="chip">'+fmtTime(b.time)+'</span>'+
+        '" controls style="max-width:100%;border-radius:6px"></video></div>';
+    h += '<div class="task"><b>'+esc(C.semEmoji(b.title||'Resultado'))+'</b>'+
+      (b.text?'<p style="white-space:pre-wrap">'+esc(C.semEmoji(b.text))+'</p>':'')+midiaMural+
+      '<div class="row"><span class="meta">'+esc(b.agentName||(a?a.name:'Dono'))+', '+fmtTime(b.time)+'</span>'+
       ((b.link && (C.ehImagemMidia(b.link) || C.ehVideoMidia(b.link)))
-        ? '<button class="chip on" onclick="'+cliqueVisualizador(b.link, C.nomeArquivoMidia(b.link,''))+'">🔍 Visualizar</button>'+
+        ? '<button class="chip on" onclick="'+cliqueVisualizador(b.link, C.nomeArquivoMidia(b.link,''))+'">Visualizar</button>'+
           '<button class="chip on" onclick="baixarArquivo(decodeURIComponent(\''+encodeURIComponent(b.link)+
-          '\'),decodeURIComponent(\''+encodeURIComponent(C.nomeArquivoMidia(b.link,''))+'\'))">⬇️ Download</button>'
+          '\'),decodeURIComponent(\''+encodeURIComponent(C.nomeArquivoMidia(b.link,''))+'\'))">Download</button>'
         : (b.link?'<button class="chip on" onclick="openLink(\''+esc(b.link)+'\')">Abrir endereço</button>':''))+
       '<button class="chip" onclick="delBoard(\''+b.id+'\')">Excluir</button></div></div>';
   });
   return h;
 }
 function ideiaModal(){
-  showModal('<h3>💡 Cantinho de ideias</h3><div class="sub">Sua ideia vai para a conversa da equipe.</div>'+
+  showModal('<h3>Cantinho de ideias</h3><div class="sub">Sua ideia vai para a conversa da equipe.</div>'+
     '<label>Ideia de melhoria</label><textarea id="ideia_text" rows="3" placeholder="Ex.: uma rede no quintal"></textarea>'+
     '<div class="rowbtns"><button class="btn-ghost" style="flex:1" onclick="closeModal()">Cancelar</button>'+
     '<button class="btn-lime" style="flex:1" onclick="enviarIdeia()">Enviar ideia</button></div>');
@@ -2878,7 +2819,7 @@ function enviarIdeia(){
   if (!t) { toast('Escreva a ideia'); return; }
   closeModal(); go('chat');
   var inp = document.getElementById('chatInput');
-  if (inp) { inp.value = '💡 Ideia de melhoria: ' + t; sendChat(); }
+  if (inp) { inp.value = 'Ideia de melhoria: ' + t; sendMission(); }
 }
 function openLink(url){
   if (window.Android && Android.openExternal) Android.openExternal(url);
@@ -2901,36 +2842,10 @@ function saveBoard(){
     link:document.getElementById('bd_link').value.trim(), time:Date.now() });
   save(); closeModal(); render(); syncNow(false);
 }
-function viewGrade(){
-  var h = header();
-  h += '<div class="sec"><h2>Grade de contas</h2><span>'+(S.agents.length===1?'1 agente':S.agents.length+' agentes')+'</span></div>';
-  h += '<p class="note">Painéis das suas contas, como na grade do computador. No celular, <b>Abrir</b> mostra a conta em tela cheia, no espaço separado dela.</p>';
-  h += '<div class="grid2">';
-  var ordemPlat = {};
-  Object.keys(C.PLATFORMS).forEach(function(id, i){ ordemPlat[id] = i; });
-  S.agents.slice().sort(function(x,y){
-    return ((ordemPlat[x.platform]||99)-(ordemPlat[y.platform]||99)) || (x.slot-y.slot);
-  }).forEach(function(a){
-    var p = C.PLATFORMS[a.platform];
-    h += '<div class="panel"><div class="row" style="display:flex;gap:8px;align-items:center">'+avatar(a)+
-      '<div style="min-width:0"><div class="nm" style="font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+esc(a.name)+'</div>'+
-      '<div class="meta" style="color:var(--muted);font-size:11.5px">'+p.symbol+' '+p.name+' · espaço '+a.slot+' · '+(a.status==='pausado'?'pausado':'ativo')+'</div></div></div>'+
-      '<div class="scr"><div class="sym">'+p.symbol+'</div><span>'+esc(C.roleLabel(a.role))+(a.funcaoExtra ? ' · '+esc(a.funcaoExtra) : '')+' — '+fmtWhen(a.lastActive)+'</span></div>'+
-      '<div style="display:flex;gap:8px"><button class="btn-ghost" style="flex:1" onclick="agentModal(\''+a.id+'\')">Editar</button>'+
-      '<button class="btn-lime" style="flex:1;padding:11px" onclick="openAgent(\''+a.id+'\')">Abrir</button>'+
-      '<button class="btn-ghost" style="flex:1;color:var(--danger)" onclick="delAgent(\''+a.id+'\')">Remover</button></div></div>';
-  });
-  h += '</div>';
-  return h;
-}
 function categoriaAjustes(id, icone, titulo, descricao, busca, conteudo, aberta){
   return '<details class="ajuste-cat" id="ajuste-'+id+'" data-busca="'+esc((titulo+' '+descricao+' '+busca).toLowerCase())+'"'+(aberta?' open':'')+'>'+
-    '<summary><span class="ajuste-icone">'+icone+'</span><span class="ajuste-titulo"><b>'+esc(titulo)+'</b><small>'+esc(descricao)+'</small></span><span class="ajuste-seta">⌄</span></summary>'+
+    '<summary title="'+esc(descricao)+'">'+px(icone)+'<b class="ajuste-titulo">'+esc(titulo)+'</b>'+ic('baixo')+'</summary>'+
     '<div class="ajuste-corpo">'+conteudo+'</div></details>';
-}
-function abrirCategoriaAjustes(id){
-  var el=document.getElementById('ajuste-'+id); if(!el) return;
-  el.open=true; el.scrollIntoView({behavior:'smooth',block:'start'});
 }
 function filtrarAjustes(termo){
   var q=String(termo||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim();
@@ -2946,16 +2861,10 @@ function filtrarAjustes(termo){
 }
 function viewAjustes(){
   var k = S.settings.keys, md = S.settings.models, tm = S.settings.team;
-  var versaoApp = '4.00';
+  var versaoApp = '4.01';
   try { if (window.Android && Android.versaoOta) versaoApp = Android.versaoOta() || versaoApp; } catch(e) {}
   var h = header();
-  h += '<div class="sec"><h2>⚙️ Ajustes</h2><span>organizado por categoria</span></div>';
-  h += '<div class="ajustes-busca"><span>🔍</span><input id="buscaAjustes" placeholder="Pesquisar nos ajustes" oninput="filtrarAjustes(this.value)"></div>';
-  h += '<div class="ajustes-atalhos">'+
-    [['conta','👤 Conta e sala'],['gemini','✦ Ponte do Gemini'],['dados','🔌 Provedores e chaves'],['projetos','🐙 Projetos e GitHub'],['convidados','👥 Convidados'],['notificacoes','🔔 Notificações'],
-     ['atualizacao','🔄 Atualização'],['mundo','🏢 Mundo'],['hotel','🏨 Hotel Aurora'],['aparencia','🎨 Aparência'],
-     ['dados','🛡️ Dados e segurança'],['sobre','ℹ️ Sobre']].map(function(a){
-       return '<button onclick="abrirCategoriaAjustes(\''+a[0]+'\')">'+a[1]+'</button>'; }).join('')+'</div>';
+  h += '<div class="ajustes-busca">'+ic('lupa')+'<input id="buscaAjustes" aria-label="Pesquisar nos ajustes" placeholder="Pesquisar nos ajustes" oninput="filtrarAjustes(this.value)"></div>';
   h += '<p class="note" id="ajustesSemResultado" style="display:none">Nenhuma categoria encontrada. Tente outra palavra, como “convidados”, “notificações” ou “cópia”.</p>';
 
   var conta = '<div class="sec"><h2>Resumo</h2><span>números reais do aparelho</span></div>';
@@ -2982,63 +2891,50 @@ function viewAjustes(){
        '<button class="btn" onclick="badgeListModal()">Crachás dos agentes</button></div>';
   conta += museFlowHtml();
   conta += museCanvaHtml();
-  h += categoriaAjustes('conta','👤','Conta e sala','Resumo, Sala da Equipe, crachás, Flow e Canva do Muse','conta sala equipe supabase endereco chave codigo cracha agentes resumo flow google imagem video canva arte design cartaz post conectado sessao muse executor',conta,previewMode==='flow'||previewMode==='canva');
+  h += categoriaAjustes('conta','barra/procurar','Conta e sala','Resumo, Sala da Equipe, crachás, Flow e Canva do Muse','conta sala equipe supabase endereco chave codigo cracha agentes resumo flow google imagem video canva arte design cartaz post conectado sessao muse executor',conta,previewMode==='flow'||previewMode==='canva');
 
-  h += categoriaAjustes('gemini','✦','Ponte do Gemini','Gemini Pesquisador e apoio entrando na Sala da Equipe','gemini ponte pesquisador apoio sala equipe chave api texto pronto retorno',geminiBridgeHtml(),previewMode==='gemini');
+  h += categoriaAjustes('gemini','hologram_icon','Ponte do Gemini','Gemini Pesquisador e apoio entrando na Sala da Equipe','gemini ponte pesquisador apoio sala equipe chave api texto pronto retorno',geminiBridgeHtml(),previewMode==='gemini');
 
-  h += categoriaAjustes('projetos','🐙','Projetos e GitHub','Conectar sua conta e enviar projeto pedindo aos agentes','github projeto repositorio enviar publicar codigo conta conectar',githubHtml(),false);
+  h += categoriaAjustes('projetos','uni_laptop_icon','GitHub','Conectar sua conta e enviar projeto pedindo aos agentes','github projeto repositorio enviar publicar codigo conta conectar',githubHtml(),false);
 
-  h += categoriaAjustes('convidados','👥','Convidados','Convites, tempo, permissões e registro','convidado amigos convite permissao tempo revogar registro banco',convidadosHtml(),false);
+  h += categoriaAjustes('convidados','barra/amigos','Convidados','Convites, tempo, permissões e registro','convidado amigos convite permissao tempo revogar registro banco',convidadosHtml(),false);
 
-  var notificacoes = '<p class="note">Mensagem nova da Sala da Equipe na <b>barra de notificações do celular</b>: ' +
-    (S.settings.notificacoes ? '<b>ligadas</b> ✅' : '<b>desligadas</b>') + '.</p>';
-  notificacoes += '<div class="actions"><button class="btn" onclick="notificacoesModal()">🔔 ' +
+  var app = '<div class="sec"><h2>Notificações</h2></div><p class="note">Mensagem nova da Sala da Equipe na <b>barra de notificações do celular</b>: ' +
+    (S.settings.notificacoes ? '<b>ligadas</b>' : '<b>desligadas</b>') + '.</p>';
+  app += '<div class="actions"><button class="btn" onclick="notificacoesModal()">' +
     (S.settings.notificacoes ? 'Ver notificações' : 'Ativar notificações') + '</button></div>';
-  h += categoriaAjustes('notificacoes','🔔','Notificações','Avisos de mensagem nova no celular','notificacao aviso mensagem barra celular ativar testar',notificacoes,false);
 
-  var atualizacao = '<p class="note">Ligada ✅ O aplicativo confere sozinho ao abrir e de tempos em tempos e se atualiza sem precisar baixar APK novo. Você está na versão v'+esc(versaoApp)+'.</p>';
-  atualizacao += '<div class="actions"><button class="btn" onclick="if(window.Android&&Android.verificarAtualizacao)Android.verificarAtualizacao();else alert(\'Atualização automática só no aplicativo instalado.\')">🔄 Verificar atualização agora</button></div>';
-  h += categoriaAjustes('atualizacao','🔄','Atualização automática','Versão atual e verificar agora','atualizacao automatica versao apk verificar baixar',atualizacao,false);
+  app += '<div class="sec"><h2>Atualização automática</h2></div><p class="note">Ligada. O aplicativo confere sozinho ao abrir e de tempos em tempos e se atualiza sem precisar baixar APK novo. Você está na versão v'+esc(versaoApp)+'.</p>';
+  app += '<div class="actions"><button class="btn" onclick="if(window.Android&&Android.verificarAtualizacao)Android.verificarAtualizacao();else alert(\'Atualização automática só no aplicativo instalado.\')">Verificar atualização agora</button></div>';
 
-  var mundo = '<p class="note">Entre no escritório e no mundo dos agentes. Lá dentro ficam as opções de <b>mover objetos</b>, criar cômodos, ações do seu boneco, cinema e conversa com cada personagem.</p>';
-  mundo += '<div class="actions"><button class="btn" onclick="go(\'escritorio\')">🏢 Abrir mundo e joguinho</button>'+
-       '<button class="btn" onclick="go(\'chat\')">💬 Conversa da equipe</button></div>';
-  h += categoriaAjustes('mundo','🏢','Mundo e joguinho','Escritório, cinema, cômodos e personagens','mundo joguinho escritorio cinema comodos objetos boneco personagens',mundo,false);
-
-  var hotelRec = '<p class="note">Sua conta do <b>Hotel Aurora</b> (salas, inventário, carteira) pode voltar em <b>outro aparelho</b> com um <b>código de recuperação</b>: '+
+  var hotelRec = '<div class="actions"><button class="btn-lime" onclick="go(\'escritorio\')">Entrar no hotel</button></div><p class="note">Sua conta do <b>Hotel Aurora</b> (salas, inventário, carteira) pode voltar em <b>outro aparelho</b> com um <b>código de recuperação</b>: '+
     'gere aqui, guarde o código (ele aparece <b>uma vez só</b>) e digite no outro aparelho. O servidor guarda só o <b>resumo</b> do código, nunca o código nem senha em texto. '+
     'Gerar um código novo <b>cancela o antigo</b>; restaurar consome o código (gere outro depois). '+
     'Se o SQL v3.97 ainda não foi aplicado no Supabase, o aplicativo avisa e não guarda código nenhum.</p>'+
-    '<div class="actions"><button class="btn-lime" style="flex:1" onclick="hotelRecuperacao(\'gerar\')">🔑 Gerar código de recuperação</button></div>'+
+    '<div class="actions"><button class="btn-lime" style="flex:1" onclick="hotelRecuperacao(\'gerar\')">Gerar código de recuperação</button></div>'+
     '<div class="actions"><button class="btn" style="flex:1" onclick="hotelRecuperacao(\'estado\')">Ver se tenho código ativo</button>'+
     '<button class="btn" style="flex:1" onclick="hotelRecuperacao(\'revogar\')">Revogar código</button></div>'+
     '<label>Restaurar conta neste aparelho (digite o código guardado)</label>'+
     '<input id="hotel_codigo_rec" placeholder="AURORA-XXXX-XXXX-XXXX" autocomplete="off" style="text-transform:uppercase">'+
-    '<div class="actions"><button class="btn" style="flex:1" onclick="hotelRecuperacao(\'restaurar\')">♻️ Restaurar minha conta do hotel</button></div>'+
+    '<div class="actions"><button class="btn" style="flex:1" onclick="hotelRecuperacao(\'restaurar\')">Restaurar minha conta do hotel</button></div>'+
     '<p class="note">Restaurar troca a conta deste aparelho pela conta guardada e recarrega o joguinho. Faça isso no aparelho novo, não no que já tem sua conta.</p>';
-  h += categoriaAjustes('hotel','🏨','Hotel Aurora: conta e recuperação','Código para restaurar a conta em outro aparelho','hotel aurora conta recuperacao codigo restaurar outro aparelho joguinho',hotelRec,false);
+  h += categoriaAjustes('hotel','barra/quartos','Hotel','Entrar e recuperar a conta em outro aparelho','mundo escritorio quarto hotel aurora conta recuperacao codigo restaurar outro aparelho joguinho',hotelRec,false);
 
-  var aparencia = '<p class="note">Visual <b>verde profissional</b> do Agentes Superior PRO. A cor de cada funcionário pode ser trocada no perfil dele, em Contas.</p>';
-  aparencia += '<div class="actions"><button class="btn" onclick="go(\'contas\')">🎨 Cores dos agentes</button>'+
-       '<button class="btn" onclick="go(\'grade\')">▦ Grade de contas</button></div>';
-  h += categoriaAjustes('aparencia','🎨','Aparência','Visual do aplicativo e cores dos agentes','aparencia visual cor cores tema verde agentes grade',aparencia,false);
-
-  var dados = salaSeguraHtml();
-  dados += '<div class="sec"><h2>Chaves de resposta automática (opcional)</h2></div>';
-  dados += '<p class="note">Com essa chave (a chamada de API), os agentes daquele provedor <b>respondem sozinhos e de verdade</b> na conversa geral e no mensageiro. '+
+  var chaves = '<div class="sec"><h2>Chaves de resposta automática (opcional)</h2></div>';
+  chaves += '<p class="note">Com essa chave (a chamada de API), os agentes daquele provedor <b>respondem sozinhos e de verdade</b> na conversa geral e no mensageiro. '+
     'A chave fica <b>só neste aparelho</b>: ela <b>nunca</b> vai para o servidor da sala, nunca entra na conversa, no mural, no diário nem em registro (log) — a chamada vai direto deste aparelho para o serviço oficial/compatível. '+
     'Contas Muse e ChatGPT comuns, sem chave, trabalham pelo <b>Copiar texto pronto</b> e pelo <b>Abrir conta</b>. '+
-    'Cada agente também pode ter <b>provedor, modelo e nível de raciocínio próprios</b> (toque nos ⋮ do agente em Contas). '+
+    'Cada agente também pode ter <b>provedor, modelo e nível de raciocínio próprios</b> (toque no lápis do agente em Equipe). '+
     'No site, o navegador pode bloquear a chamada direta de algum provedor (segurança entre sites): aí o aplicativo avisa em português, sem mostrar a chave, e o texto pronto continua valendo, sem fingir resposta.</p>';
   Object.keys(C.PROVEDORES_API).forEach(function(id){
     var prov = C.PROVEDORES_API[id];
-    dados += '<div class="sec"><h2>'+esc(prov.nome)+'</h2><span>'+
+    chaves += '<div class="sec"><h2>'+esc(prov.nome)+'</h2><span>'+
       (k[id] ? 'chave salva neste aparelho' : 'sem chave')+'</span></div>';
-    if (prov.nota) dados += '<p class="note">'+esc(prov.nota)+'</p>';
+    if (prov.nota) chaves += '<p class="note">'+esc(prov.nota)+'</p>';
     if (prov.urlConfiguravel)
-      dados += '<label>Endereço base do serviço (ex.: https://exemplo.com/v1; Ollama/LM Studio pelo endereço do computador na rede)</label>'+
+      chaves += '<label>Endereço base do serviço (ex.: https://exemplo.com/v1; Ollama/LM Studio pelo endereço do computador na rede)</label>'+
         '<input id="url_'+id+'" value="'+esc(S.settings.urls.compativel || '')+'" placeholder="https://exemplo.com/v1" autocomplete="off">';
-    dados += '<label>Chave do '+esc(prov.nome)+' (pegue em '+esc(prov.ondePegar)+'; fica só no aparelho)</label>'+
+    chaves += '<label>Chave do '+esc(prov.nome)+' (pegue em '+esc(prov.ondePegar)+'; fica só no aparelho)</label>'+
          '<input type="password" id="key_'+id+'" value="'+esc(k[id] || '')+'" placeholder="cole sua chave (fica só no aparelho)" autocomplete="off">'+
          '<label>Nome do modelo do '+esc(prov.nome)+' (copie igual ao do serviço)</label>'+
          '<input id="model_'+id+'" value="'+esc(md[id] || '')+'" placeholder="'+esc(DEFAULT_MODELS[id] || 'nome-do-modelo')+'">'+
@@ -3046,28 +2942,30 @@ function viewAjustes(){
          '<select id="nivel_'+id+'">'+C.NIVEIS_RACIOCINIO.map(function(n){
            return '<option value="'+n.id+'"'+(S.settings.raciocinio[id]===n.id?' selected':'')+'>'+n.nome+'</option>';
          }).join('')+'</select>'+
-         '<div class="actions"><button class="btn" onclick="testarProvedor(\''+id+'\')">🧪 Testar chave do '+esc(prov.nome)+'</button></div>'+
+         '<div class="actions"><button class="btn" onclick="testarProvedor(\''+id+'\')">Testar chave do '+esc(prov.nome)+'</button></div>'+
          (S.settings.testeProvedor && S.settings.testeProvedor[id]
            ? '<p class="note">'+esc(S.settings.testeProvedor[id])+'</p>' : '');
   });
-  dados += '<div style="height:14px"></div><button class="btn-lime" style="width:100%" onclick="saveKeys()">Salvar chaves, modelos e níveis</button>';
+  chaves += '<div style="height:14px"></div><button class="btn-lime" style="width:100%" onclick="saveKeys()">Salvar chaves, modelos e níveis</button>';
+  h += categoriaAjustes('chaves','shome_keys_icon','Provedores e chaves','Chave, modelo e raciocínio de cada IA','chave api provedor gemini chatgpt claude openrouter opencode zen go groq deepseek mistral compativel ollama lm studio modelo raciocinio',chaves,false);
+  var dados = salaSeguraHtml();
   dados += '<div class="sec"><h2>Cópia de segurança</h2></div>';
   dados += '<div class="actions"><button class="btn" onclick="exportBackup()">Guardar cópia (copiar o texto)</button>'+
        '<button class="btn" onclick="importModal()">Trazer cópia guardada</button></div>';
   dados += '<div class="sec"><h2>Dados</h2></div>';
   dados += '<div class="actions"><button class="btn" onclick="clearExamples()">Apagar agentes de exemplo</button>'+
-       '<button class="btn" style="color:var(--danger)" onclick="wipeAll()">Apagar tudo</button></div>';
-  h += categoriaAjustes('dados','🛡️','Dados e segurança','Sala segura, chaves, cópia e apagar dados','dados seguranca sala segura credencial revogar chave api provedor gemini chatgpt claude openrouter opencode zen go groq deepseek mistral compativel ollama lm studio modelo raciocinio copia backup apagar',dados,false);
+       '<button class="btn" style="color:var(--perigo)" onclick="wipeAll()">Apagar tudo</button></div>';
+  h += categoriaAjustes('dados','safe_silo_pb_icon','Dados e segurança','Sala segura, cópia e apagar dados','dados seguranca sala segura credencial revogar chave api provedor gemini chatgpt claude openrouter opencode zen go groq deepseek mistral compativel ollama lm studio modelo raciocinio copia backup apagar',dados,false);
 
-  var sobre = '<p class="note">Agentes Superior v'+esc(versaoApp)+' · Cada conta no seu espaço separado · O aplicativo não lê saldo de conta nenhuma '+
+  app += '<div class="sec"><h2>Sobre</h2></div><p class="note">Agentes Superior v'+esc(versaoApp)+' · Cada conta no seu espaço separado · O aplicativo não lê saldo de conta nenhuma '+
     'e não mexe sozinho dentro das plataformas: quem conversa na conta é você, e a resposta automática de verdade é só com a sua chave de resposta automática.</p>';
-  h += categoriaAjustes('sobre','ℹ️','Sobre','Versão e informações do aplicativo','sobre versao aplicativo informacoes agentes superior',sobre,false);
+  h += categoriaAjustes('app','barra/radio','Aplicativo','Notificações, atualização e versão','notificacao notificacoes aviso mensagem barra celular ativar testar atualizacao automatica versao apk verificar baixar sobre informacoes agentes superior',app,false);
   return h;
 }
 
 /* ---------- render / navegação ---------- */
 function render(){
-  var views = { contas:viewContas, chat:viewChat, escritorio:viewEscritorio, tarefas:viewTarefas, mural:viewMural, grade:viewGrade, ajustes:viewAjustes, convidado:viewConvidado, mensageiro:viewMensageiro, reuniao:viewReuniao, agentes:viewAgentes };
+  var views = { contas:viewContas, chat:viewChat, escritorio:viewEscritorio, tarefas:viewTarefas, mural:viewMural, ajustes:viewAjustes, projeto:viewProjeto, diario:viewDiario, convidado:viewConvidado, mensageiro:viewMensageiro, reuniao:viewReuniao, agentes:viewAgentes };
   if (guestSession && !previewMode && screen !== 'convidado' && screen !== 'escritorio') screen = 'convidado';
   // Na conversa, atualizar a tela não pode apagar o que o dono está escrevendo
   // nem puxar a conversa para o fim se ele estiver lendo mensagens antigas.
@@ -3083,7 +2981,13 @@ function render(){
     var lista = document.getElementById('equipeLista');
     if (lista) lista.innerHTML = officeListHtml();
   } else {
-    document.getElementById('app').innerHTML = views[screen]();
+    // Redesenhar a mesma tela não fecha o que estava aberto.
+    var app = document.getElementById('app');
+    var abertos = app.dataset.tela === screen ? Array.from(app.querySelectorAll('details[id][open]'), function(d){ return d.id; }) : [];
+    app.innerHTML = views[screen]();
+    app.dataset.tela = screen;
+    abertos.forEach(function(id){ var d = document.getElementById(id); if (d) d.open = true; });
+    if (screen === 'tarefas') filtrarTarefas();
     if (screen==='escritorio' && window.startOffice) window.startOffice();
   }
   // v3.87: o recipiente do jogo fica fora do #app, entao render de
@@ -3100,16 +3004,14 @@ function render(){
     if (nb) { nb.value = keepBusca.value; if (keepBusca.focus) nb.focus(); }
   }
   var open = S.tasks.filter(function(t){return t.status!=='concluída';}).length;
-  var items = guestSession && !previewMode
-    ? [['convidado','🎟️','Convidado']]
-        .concat(C.guestCan(guestSessionGuest(),'mundo') ? [['escritorio','🏢','Escritório']] : [])
-    : [['contas','👤','Contas'],['chat','💬','Conversa'],['escritorio','🏢','Escritório'],
-               ['tarefas','✓','Tarefas'],['mural','📌','Mural'],['agentes','🤖','Agentes'],['grade','▦','Grade'],['ajustes','⚙','Ajustes']];
-  document.getElementById('nav').innerHTML = items.map(function(it){
-    return '<button class="'+(screen===it[0]?'on':'')+'" onclick="go(\''+it[0]+'\')">'+
-      (it[0]==='tarefas'&&open?'<span class="badge">'+open+'</span>':'')+
-      '<span class="ic">'+it[1]+'</span>'+it[2]+'</button>'; }).join('');
-  document.getElementById('nav').style.display = screen==='escritorio' ? 'none' : '';
+  var itens = guestSession && !previewMode
+    ? [{ icone:'barra/conversa', nome:'Convidado', telas:[['convidado']] }].concat(C.guestCan(guestSessionGuest(),'mundo') ? [grupoDaTela('escritorio')] : [])
+    : GRUPOS;
+  document.getElementById('nav').innerHTML = itens.map(function(g){
+    var aqui = g.telas.some(function(x){ return x[0] === screen; });
+    return '<button class="'+(aqui?'on':'')+'"'+(aqui?' aria-current="page"':'')+' onclick="go(\''+g.telas[0][0]+'\')">'+
+      px(g.icone)+'<span>'+g.nome+'</span>'+(g.nome==='Tarefas'&&open?'<span class="badge">'+open+'</span>':'')+'</button>'; }).join('');
+  document.getElementById('entrarHotel').hidden = !itens.some(function(g){ return g.nome === 'Hotel'; });
   if (screen==='chat' && !previewMode && !keep) window.scrollTo(0, document.body.scrollHeight);
 }
 var hotelCheiaAtiva = false;
@@ -3136,12 +3038,14 @@ function go(s){
     fastPoll();
   }
 }
-function setPlatform(p){ S.platform=p; save(); render(); }
+var todasPlataformas = true;
+function setPlatform(p){ todasPlataformas = !p; if (p) S.platform = p; save(); render(); }
 function openAgent(id){ var a=agentById(id); if(a) openAccount(a); }
 
 /* ---------- modais ---------- */
 function showModal(html){ document.getElementById('modal').innerHTML =
-  '<div class="modal" onclick="if(event.target===this)closeModal()"><div class="sheet">'+html+'</div></div>'; }
+  '<div class="modal" onclick="if(event.target===this)closeModal()"><div class="sheet" role="dialog" aria-modal="true">'+html+'</div></div>'; }
+document.addEventListener('keydown', function(e){ if (e.key === 'Escape') closeModal(); });
 function closeModal(){ document.getElementById('modal').innerHTML=''; }
 var editingId = null, editingColor = COLORS[0];
 function agentModal(id){
@@ -3158,7 +3062,7 @@ function agentModal(id){
   h += '<label>Função na equipe</label><select id="f_role">'+C.ROLES.map(function(r){
     return '<option value="'+r+'"'+(a&&a.role===r?' selected':'')+'>'+C.roleLabel(r)+'</option>'; }).join('')+'</select>';
   h += '<label>Missão permanente</label><textarea id="f_mission" rows="3" placeholder="O que esse agente faz sempre?">'+esc(a?a.mission:'')+'</textarea>';
-  h += '<label>Cor do círculo do agente</label><div class="colors">'+COLORS.map(function(c){
+  h += '<label>Cor do agente</label><div class="colors">'+COLORS.map(function(c){
     return '<button style="background:'+c+'" class="'+(c===editingColor?'on':'')+'" onclick="pickColor(this,\''+c+'\')"></button>'; }).join('')+'</div>';
   h += '<label>Visual no quarto: sexo do boneco</label><select id="f_sexo">'+
     '<option value="menino"'+(!a||a.sexo!=='menina'?' selected':'')+'>Menino</option>'+
@@ -3189,11 +3093,18 @@ function agentModal(id){
   h += '<label>Liberdade (criar até 10 tarefas próprias por missão/objetivo)</label><select id="f_liberdade">'+
     '<option value="nao"'+(!a||!a.liberdade?' selected':'')+'>Desligada</option>'+
     '<option value="sim"'+(a&&a.liberdade?' selected':'')+'>Ligada</option></select>';
+  h += '<label>Autonomia</label><select id="f_autonomia">'+
+    [['supervisionado','Supervisionado: pergunta antes de mexer no quarto'],['equilibrado','Equilibrado: gerente propõe plano em pedido grande'],['autonomo','Autônomo: faz direto']].map(function(o){
+      return '<option value="'+o[0]+'"'+(((a && a.autonomia) || 'equilibrado')===o[0]?' selected':'')+'>'+o[1]+'</option>'; }).join('')+'</select>';
+  h += '<label>Provedor reserva (entra se o principal falhar)</label><select id="f_reserva"><option value="">Nenhum</option>'+
+    Object.keys(C.PROVEDORES_API).map(function(id){
+      return '<option value="'+id+'"'+(a&&a.provedorReserva===id?' selected':'')+'>'+esc(C.PROVEDORES_API[id].nome)+(S.settings.keys[id]?'':' (sem chave)')+'</option>'; }).join('')+'</select>';
+  h += '<label>Modelos reserva, separados por vírgula</label><input id="f_modelos_reserva" value="'+esc(a?a.modelosReserva||'':'')+'" placeholder="ex.: gpt-4o-mini, groq:llama-3.3-70b-versatile">';
   h += '<div class="rowbtns"><button class="btn-ghost" style="flex:1" onclick="closeModal()">Cancelar</button>'+
        '<button class="btn-lime" style="flex:1" onclick="saveAgent()">Salvar agente</button></div>';
-  if (a) h += '<div class="rowbtns"><button class="btn" style="flex:1" onclick="copyBadge(\''+a.id+'\')">🪪 Copiar crachá do agente</button></div>';
+  if (a) h += '<div class="rowbtns"><button class="btn" style="flex:1" onclick="copyBadge(\''+a.id+'\')">Copiar crachá do agente</button></div>';
   if (a) h += '<div class="rowbtns"><button class="btn-ghost" style="flex:1" onclick="closeModal();openAgent(\''+a.id+'\')">Abrir conta</button>'+
-       '<button class="btn-ghost" style="flex:1;color:var(--danger)" onclick="delAgent(\''+a.id+'\')">Remover perfil</button></div>';
+       '<button class="btn-ghost" style="flex:1;color:var(--perigo)" onclick="delAgent(\''+a.id+'\')">Remover perfil</button></div>';
   showModal(h);
 }
 function pickColor(btn,c){ editingColor=c;
@@ -3220,12 +3131,15 @@ function saveAgent(){
     modelo:document.getElementById('f_modelo').value.trim(),
     raciocinio:document.getElementById('f_raciocinio').value,
     liberdade:document.getElementById('f_liberdade').value === 'sim',
+    autonomia:document.getElementById('f_autonomia').value,
+    provedorReserva:document.getElementById('f_reserva').value,
+    modelosReserva:document.getElementById('f_modelos_reserva').value.trim(),
     sexo:document.getElementById('f_sexo').value,
     cabelo:document.getElementById('f_cabelo').value,
     cadastrado:true, origem:'cadastro' };
   if (editingId) Object.assign(agentById(editingId), data);
   else S.agents.push(Object.assign({ id:C.uid(), lastActive:null, created:Date.now() }, data));
-  S.platform = platform; save(); enviarCadastroAgentesHotel(); closeModal(); render(); toast('Agente salvo');
+  S.platform = platform; todasPlataformas = false; save(); enviarCadastroAgentesHotel(); closeModal(); render(); toast('Agente salvo');
 }
 /* Remover perfil (v3.72): a confirmacao e uma tela do proprio
    aplicativo, em portugues. A confirmacao do navegador (confirm)
@@ -3240,7 +3154,7 @@ function delAgent(id){
     (ponte ? ' Como é o Gemini da ponte, a <b>Ponte do Gemini desliga</b> junto, para ele não ser criado de novo sozinho.' : '')+
     '</p>'+
     '<div class="rowbtns"><button class="btn-ghost" style="flex:1" onclick="closeModal()">Cancelar</button>'+
-    '<button class="btn-lime" style="flex:1;background:var(--danger);color:#fff" onclick="confirmarRemoverAgente(\''+a.id+'\')">Sim, remover</button></div>');
+    '<button class="btn-lime" style="flex:1;background:var(--perigo);color:#fff" onclick="confirmarRemoverAgente(\''+a.id+'\')">Sim, remover</button></div>');
 }
 function confirmarRemoverAgente(id){
   var a = agentById(id);
@@ -3252,7 +3166,7 @@ function confirmarRemoverAgente(id){
     S.settings.geminiBridge.ligado = false;
   permitirReduzirBackup = true;
   save(); enviarCadastroAgentesHotel(); closeModal(); render();
-  toast('Perfil removido: '+nome+' ✅');
+  toast('Perfil removido: '+nome);
   if (secureState.mode === 'seguro')
     sbRpc('sala_definir_ativa', { p_agente_id:id, p_ativa:false },
       S.settings.team.donoCredencial).catch(function(){}); }
@@ -3333,14 +3247,26 @@ function sendMission(){
   if (window.officeReuniao) setTimeout(window.officeReuniao, 600);
   var inp = document.getElementById('chatInput');
   var m = inp.value.trim(); if(!m) return;
+  if (comandoEquipe(m)) { inp.value=''; return; }
+  if (m.startsWith('@') && !/^@todos\b/i.test(m) && !C.agentePorMencao(m,C.activeAgents(agentesCadastrados()))) return toast('Agente não encontrado.');
   inp.value=''; dispatchMission(m);
 }
 function dispatchMission(mission){
   if (githubAutomacaoDaConversa(mission)) return;
   if (githubPedidoDaConversa(mission)) return;
-  var act = C.activeAgents(S.agents);
+  const cadastrados = C.activeAgents(agentesCadastrados());
+  const alvo = mission.startsWith('@') && C.agentePorMencao(mission,cadastrados);
+  const act = /^@todos\b/i.test(mission) ? cadastrados : alvo ? [alvo.agente] : C.activeAgents(S.agents);
+  if (mission.startsWith('@') && !act.length) return toast('Nenhum agente ativo.');
   S.messages.push({ id:C.uid(), from:'owner', text:mission, time:Date.now() });
-  var subs = C.subtasksForMission(mission, S.agents);
+  // Pedido grande com gerente: ele propõe o plano e ninguém começa antes de o dono aprovar.
+  var gerente = !alvo && C.pedidoGrande(mission) && act.find(function(a){ return chefia(a) && a.autonomia !== 'autonomo' && apiFor(a); });
+  if (gerente) {
+    var naFila = enfileirarParaAgente(gerente, { texto:mission, tipo:'missao' });
+    save(); render(); syncNow(false);
+    return toast(naFila.comecou ? gerente.name + ' está preparando um plano para você aprovar' : 'Pedido na fila de ' + gerente.name);
+  }
+  var subs = C.subtasksForMission(mission, act);
   S.tasks = S.tasks.concat(subs);
   var semPonte = act.filter(function(a){ return a.id !== C.GEMINI_BRIDGE.id && a.id !== C.FLOW_BRIDGE.id; });
   var withApi = semPonte.filter(function(a){ return apiFor(a); });
@@ -3398,7 +3324,7 @@ function registrarDiario(agentId, agentName, texto, origem){
   if (S.diario.length > antes) {
     var entrada = S.diario[S.diario.length - 1];
     S.messages.push({ id:C.uid(), from:'system', time:Date.now(),
-      text:'📓 Diário: ' + entrada.texto + ' [diario-sync:' +
+      text:'Diário: ' + entrada.texto + ' [diario-sync:' +
         btoa(unescape(encodeURIComponent(JSON.stringify(entrada)))) + ']' });
   }
 }
@@ -3424,24 +3350,13 @@ function enfileirarParaAgente(a, item){
   C.normalizarAgenteV398(a);
   var r = C.filaEnfileirar(a.fila, item);
   a.fila = r.fila;
-  var comecou = !ocupadoAgente[a.id] &&
-    C.filaProxima(a.fila, a.filaPausada) &&
-    C.filaProxima(a.fila, a.filaPausada).id === r.item.id;
+  despachar();
+  var comecou = !a.fila.includes(r.item);
   if (!comecou)
     C.registrarPasso(a, 'na fila, posição ' + r.posicao + ': ' + item.texto);
   save();
-  processarFilaAgente(a);
   return { posicao:r.posicao, comecou:!!comecou, item:r.item };
 }
-function processarFilaAgente(a){
-  if (!a || ocupadoAgente[a.id]) return;
-  C.normalizarAgenteV398(a);
-  var item = C.filaProxima(a.fila, a.filaPausada);
-  if (!item) return;
-  a.fila = C.filaRemover(a.fila, item.id);
-  executarItemFila(a, item);
-}
-
 // v3.99: protocolo [QUARTO] do @Bakeend. O agente com provedor
 // recebe o contexto do quarto, responde com bloco JSON, o hotel
 // executa andando ate cada movel e devolve o resultado; repete
@@ -3476,15 +3391,27 @@ function contextoQuartoSePreciso(a, item){
 function trabalharComQuarto(a, item, etapa, promptExtra){
   var prompt = promptExtra ||
     (item.promptPronto ? item.promptPronto : null);
-  return callApi(a, item.texto, prompt).then(function(text){
+  if (item.turno) conferirTurno(item.turno);
+  return callApi(a, item.texto, prompt, {semContexto:!!(item.hotel || item.turno?.livre), instrucoes:etapa === 1 && item.instrucoes}).then(async function(text){
+    if (item.turno) conferirTurno(item.turno);
+    var plano = etapa === 1 && item.planeja && receberPlano(a, item, text);
+    if (plano) return C.limparFalaAgente(plano);
+    text = C.semPlano(text);
     if (!C.temBlocoQuarto(text)) return C.limparFalaAgente(text);
+    if (supervisionado(a)) {
+      var pode = await perguntar('Confirmar obra', a.name + ' quer alterar móveis no quarto. Permitir?', 'Permitir');
+      if (item.turno) conferirTurno(item.turno);
+      if (!pode) return C.limparFalaAgente(C.falaSemBlocoQuarto(text)) + '\nVocê não autorizou a obra. Nada mudou no quarto.';
+    }
     C.registrarPasso(a, 'bloco [QUARTO] etapa ' + etapa +
       ': hotel executando no quarto');
     save(); render();
     return pedirAoHotel('hotel-quarto-executar',
-      { texto:text, agente:a.name }, 180000).then(function(d){
+      { texto:text, agente:a.name }, 900000).then(function(d){
+      if (item.turno) conferirTurno(item.turno);
+      if (item.turno?.livre && (!d || d.ok === false)) throw new Error(d?.resultado || 'O quarto não respondeu.');
       if (!d) return C.limparFalaAgente(C.falaSemBlocoQuarto(text)) +
-        '\n⚠️ O hotel não respondeu para executar o bloco [QUARTO] ' +
+        '\nO hotel não respondeu para executar o bloco [QUARTO] ' +
         '(abra o Escritório e tente de novo). Nada foi feito no quarto.';
       var fala = C.limparFalaAgente(d.fala || '');
       if (etapa >= C.MAX_ETAPAS_QUARTO)
@@ -3516,6 +3443,9 @@ function executarItemFila(a, item){
     nivelDoAgente(a, prov) + ')');
   save(); render();
   publishPresence(a.id, 'respondendo', 'escrevendo a resposta');
+  item.turno = { sala:item.sala, get cancelado(){ return geracaoAgente[a.id] !== minhaGeracao; } };
+  item.planeja = podePlanejar(a, item);
+  item.instrucoes = instrucoesDoTurno(a, item);
   contextoQuartoSePreciso(a, item).then(function(contexto){
     var itemCtx = contexto ? Object.assign({}, item, {
       promptPronto:(item.promptPronto || item.texto) + '\n\n' + contexto
@@ -3533,7 +3463,7 @@ function executarItemFila(a, item){
   }).catch(function(e){
     if (geracaoAgente[a.id] !== minhaGeracao) return;
     C.registrarPasso(a, 'não conseguiu responder: ' + e.message);
-    var aviso = '⚠️ ' + a.name + ' (' + C.PROVEDORES_API[prov].nome +
+    var aviso = a.name + ' (' + C.PROVEDORES_API[prov].nome +
       ') não conseguiu responder sozinho: ' + e.message +
       ' Use o Copiar texto pronto ou confira a chave/modelo em Ajustes.';
     S.messages.push({ id:C.uid(), from:'system', time:Date.now(),
@@ -3545,13 +3475,19 @@ function executarItemFila(a, item){
     delete S.localActivity[a.id];
     publishPresence(a.id, 'ativo', 'livre');
     save(); render(); syncNow(false);
-    processarFilaAgente(a);
+    despachar();
   });
 }
 // Parar o trabalho atual SEM pausar a fila: a resposta que voltar
 // depois e descartada aqui (a chamada ja enviada pode terminar no
 // servico, mas nao entra na Sala). O proximo da fila comeca.
 function pararAgente(id, silencioso){
+  const turno = [...ativos].find(p => p.quem.some(a=>a.id === id));
+  if (turno) {
+    if (turno.sala) livres.delete(turno.sala);
+    interromper(turno);
+    return;
+  }
   var a = agenteCadastradoPorId(id); if (!a) return;
   if (!ocupadoAgente[id]) {
     if (!silencioso) toast(a.name + ' não está trabalhando agora');
@@ -3568,22 +3504,23 @@ function pararAgente(id, silencioso){
   registrarDiario(id, a.name, 'Trabalho parado pelo dono; fila continuou.' +
     (tinhaLiberdade ? ' Liberdade desligada.' : ''), 'dono');
   save(); render(); syncNow(false);
-  if (!silencioso) toast('⏹ ' + a.name + ' parado. A fila dele continua.');
-  processarFilaAgente(a);
+  if (!silencioso) toast(a.name + ' parado. A fila dele continua.');
+  despachar();
 }
 function mandarAgoraFila(agentId, itemId){
   var a = agenteCadastradoPorId(agentId); if (!a) return;
   a.fila = C.filaPromover(a.fila, itemId);
   C.registrarPasso(a, 'dono mandou forçar/mandar agora um item da fila');
   save();
-  if (ocupadoAgente[agentId]) pararAgente(agentId, true);
-  else processarFilaAgente(a);
+  if (projetoAtual) interromper(projetoAtual);
+  if (ocupadoAgente[agentId] && a.fila.some(i=>i.id===itemId)) pararAgente(agentId, true);
+  else despachar();
   render();
-  toast('⚡ Mandado agora para @' + a.name);
+  toast('Mandado agora para @' + a.name);
 }
 function removerItemFila(agentId, itemId){
   var a = agenteCadastradoPorId(agentId); if (!a) return;
-  a.fila = C.filaRemover(a.fila, itemId);
+  a.fila = C.filaRemover(a.fila, itemId); despachar();
   save(); render(); toast('Item tirado da fila de @' + a.name);
 }
 function alternarPausaFila(agentId){
@@ -3593,9 +3530,9 @@ function alternarPausaFila(agentId){
     ? 'fila pausada pelo dono (o trabalho atual termina)'
     : 'fila retomada pelo dono');
   save(); render();
-  toast(a.filaPausada ? '⏸ Fila de @' + a.name + ' pausada'
-                      : '▶ Fila de @' + a.name + ' retomada');
-  if (!a.filaPausada) processarFilaAgente(a);
+  toast(a.filaPausada ? 'Fila de @' + a.name + ' pausada'
+                      : 'Fila de @' + a.name + ' retomada');
+  if (!a.filaPausada) despachar();
 }
 function alternarLiberdade(agentId){
   var a = agenteCadastradoPorId(agentId); if (!a) return;
@@ -3605,7 +3542,7 @@ function alternarLiberdade(agentId){
   registrarDiario(agentId, a.name,
     'Liberdade ' + (a.liberdade ? 'ligada' : 'desligada') + ' pelo dono.', 'dono');
   save(); render(); syncNow(false);
-  toast('🕊️ Liberdade de @' + a.name + ': ' +
+  toast('Liberdade de @' + a.name + ': ' +
     (a.liberdade ? 'ligada (cria até 10 tarefas próprias por missão/objetivo)'
                  : 'desligada'));
 }
@@ -3631,19 +3568,23 @@ function criarTarefasLiberdade(a, objetivo, silencioso){
       (origem === 'ia' ? 'proposta da IA' : 'proposta local sem IA') +
       '), ' + (origem === 'ia' ? 'já executando' : 'aguardando aprovação') + '');
     S.messages.push({ id:C.uid(), from:'system', time:Date.now(),
-      text:'🕊️ Liberdade de @' + a.name + ': ' + novas.length +
+      text:'Liberdade de @' + a.name + ': ' + novas.length +
         ' tarefa(s) própria(s) criada(s) a partir de "' +
         objetivo.slice(0, 120) + '" (' +
         (origem === 'ia'
           ? 'propostas pela IA de verdade, pelo provedor dele'
           : 'propostas LOCAIS do aplicativo, sem chave de IA — não foi uma IA que criou') +
-        '). Aguardando sua aprovação no Painel dos agentes ou no quadro de tarefas.' });
+        '). Aguardando sua aprovação em Equipe, Painel, ou no quadro de tarefas.' });
     registrarDiario(a.id, a.name, 'Liberdade: ' + novas.length +
       ' tarefa(s) própria(s) aguardando aprovação (' + origem + ').', 'liberdade');
     save(); render(); syncNow(false);
-    if (!silencioso) toast('🕊️ ' + novas.length + ' tarefa(s) de @' + a.name +
+    if (!silencioso) toast(novas.length + ' tarefa(s) de @' + a.name +
       ' aguardando sua aprovação');
   };
+  if (prov && limiteAtingido()) {
+    if (!silencioso) toast('Limite diário de tokens da liberdade atingido');
+    return;
+  }
   if (!prov) { publicar(C.propostasLocaisLiberdade(objetivo, a), 'proposta-local'); return; }
   C.registrarPasso(a, 'criando tarefas próprias com a IA (' +
     C.PROVEDORES_API[prov].nome + ')');
@@ -3661,20 +3602,20 @@ function criarTarefasLiberdade(a, objetivo, silencioso){
   }).catch(function(e){
     C.registrarPasso(a, 'não conseguiu criar tarefas com a IA: ' + e.message);
     S.messages.push({ id:C.uid(), from:'system', time:Date.now(),
-      text:'⚠️ Liberdade de @' + a.name + ': a IA não conseguiu propor ' +
+      text:'Liberdade de @' + a.name + ': a IA não conseguiu propor ' +
         'tarefas (' + e.message + '). Nada foi inventado no lugar.' });
     save(); render(); syncNow(false);
-    if (!silencioso) toast('⚠️ ' + e.message);
+    if (!silencioso) toast(e.message);
   });
 }
 function aprovarProposta(taskId){
   var t = S.tasks.find(function(x){ return x.id === taskId; });
   if (!t) return;
-  t.aguardandoAprovacao = false; t.updatedAt = Date.now();
+  t.aguardandoAprovacao = false; t.avisar = true; t.updatedAt = Date.now();
   registrarDiario(t.agentId, t.agentName || '',
     'Proposta aprovada pelo dono: ' + t.title, 'dono');
   save(); render(); syncNow(false);
-  toast('✅ Proposta aprovada: entra no quadro como A fazer');
+  toast('Proposta aprovada: entra no quadro como A fazer');
 }
 function recusarProposta(taskId){
   var t = S.tasks.find(function(x){ return x.id === taskId; });
@@ -3682,7 +3623,7 @@ function recusarProposta(taskId){
   if (t) registrarDiario(t.agentId, t.agentName || '',
     'Proposta recusada pelo dono: ' + t.title, 'dono');
   save(); render(); syncNow(false);
-  toast('❌ Proposta recusada e tirada do quadro');
+  toast('Proposta recusada e tirada do quadro');
 }
 function copyPrompt(agentId, mission){
   var a = agentById(agentId);
@@ -3701,12 +3642,20 @@ function lastMission(){
 function setTaskStatus(id, st){
   var t = S.tasks.find(function(x){return x.id===id;});
   if (t && t.status !== st) {
+    registrar(t,t.status+' → '+C.kanbanColunaDe(st));
     t.status = C.kanbanColunaDe(st); t.updatedAt = Date.now();
+    t.avisar = t.status === 'a fazer' && !t.quartoLivre;   // olharQuadro() pega quando o dono sair do quadro
     responderPedidoHotel(t);
   }
   save(); render(); syncNow(false);
 }
-function delTask(id){ S.tasks = S.tasks.filter(function(t){return t.id!==id;}); save(); render(); }
+function delTask(id){ tirarTarefas(function(t){ return t.id === id; }); }
+// A Sala ainda guarda a tarefa: sem lembrar o que saiu, a próxima sincronização traria de volta.
+function tirarTarefas(sai){
+  S.tarefasRemovidas = (S.tarefasRemovidas || []).concat(S.tasks.filter(sai).map(function(t){ return t.id; })).slice(-1000);
+  S.tasks = S.tasks.filter(function(t){ return !sai(t); });
+  save(); render();
+}
 
 /* ---------- APIs oficiais (chave do dono, direto do aparelho) ---------- */
 var httpSeq = 0, httpCbs = {};
@@ -3985,13 +3934,14 @@ function mergeRemote(msgs, tarefas, mural, agentes, presenca){
       text: r.texto, time: Date.parse(r.criado) || Date.now() });
         chegouMensagemDaSala(S.messages[S.messages.length-1]);
     if (/Tentativa barrada do convidado/.test(r.texto || ''))
-      toast('⚠️ Alerta: tentativa barrada de convidado. Veja na conversa.');
+      toast('Alerta: tentativa barrada de convidado. Veja na conversa.');
     changed = true;
   });
   S.messages.sort(function(x,y){ return (x.time||0)-(y.time||0); });
   (tarefas || []).forEach(function(r){
     var local = S.tasks.find(function(t){ return t.id === r.id; });
     var remoteTime = Date.parse(r.atualizado) || 0;
+    if (!local && (S.tarefasRemovidas || []).indexOf(r.id) >= 0) return;
     if (!local) {
       S.tasks.push({ id:r.id, title:r.titulo, desc:r.descricao, agentId:r.agente_id,
         status:TASK_STATUS_APP[r.status]||'a fazer', mission:'', updatedAt:remoteTime,
@@ -4114,7 +4064,7 @@ function syncSecure(manual){
       save(); syncing = false;
       var busy = document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName);
       if ((changed && !busy && !document.querySelector('.modal')) || manual) render();
-      if (manual) toast('Sala atualizada ✓');
+      if (manual) toast('Sala atualizada');
     }).catch(function(e){
       teamStatus = { state:'erro', when:Date.now(),
         msg:'Deu erro na sala segura. Detalhe técnico: '+String(e.message||e) };
@@ -4202,7 +4152,7 @@ function participantRowHtml(id){
   if (id === 'dono' && secureState.mode === 'seguro')
     h += '<button class="chip" onclick="rotateOwnerCredential()">Gerar credencial nova do dono</button>';
   if (id !== 'dono') {
-    h += '<button class="chip" onclick="copyBadge(\''+id+'\')">🪪 Copiar crachá</button>';
+    h += '<button class="chip" onclick="copyBadge(\''+id+'\')">Copiar crachá</button>';
     if (reg && reg.ativa)
       h += '<button class="chip" onclick="revokeParticipant(\''+id+'\',false)">Revogar credencial</button>';
     if (reg && !reg.ativa)
@@ -4370,7 +4320,7 @@ if (!S.syncMap) S.syncMap = { messages:{}, board:{} };
       save(); syncing = false;
       var busy = document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName);
       if ((changed && !busy && !document.querySelector('.modal')) || manual) render();
-      if (manual) toast('Sala atualizada ✓');
+      if (manual) toast('Sala atualizada');
     }).catch(function(e){
       teamStatus = { state:'erro', when:Date.now(),
         msg:'Deu erro na sala da equipe. Confira o endereço, a chave pública e o código da equipe. Detalhe técnico: '+String(e.message||e) };
@@ -4453,7 +4403,7 @@ function fastPoll(){
       res[1].slice().reverse().forEach(function(r){
         if (known[r.id]) return;
         if (/Tentativa barrada do convidado/.test(r.texto || ''))
-          toast('⚠️ Alerta: tentativa barrada de convidado. Veja na conversa.');
+          toast('Alerta: tentativa barrada de convidado. Veja na conversa.');
         var ehOiMsg = C.ehPerfilOiDuplicado({ id:r.agente_id,
           name:r.autor_nome, role:r.funcao });
         S.messages.push({ id:'srv-'+r.id, serverId:r.id,
@@ -4532,12 +4482,12 @@ function badgeListModal(){
     'responder, publicar no mural e marcar tarefas. É assim que as contas conversam de verdade pela sala.</div>'+
     '<div style="height:10px"></div>' +
     S.agents.map(function(a){
-      return '<div class="actions" style="margin:8px 0"><button class="btn" onclick="copyBadge(\''+a.id+'\')">🪪 Crachá · '+
+      return '<div class="actions" style="margin:8px 0"><button class="btn" onclick="copyBadge(\''+a.id+'\')">Crachá · '+
         esc(a.name)+' ('+esc(C.roleLabel(a.role))+')</button>'+
         '<button class="btn" style="flex:0 0 118px" onclick="closeModal();openAgent(\''+a.id+'\')">Abrir conta</button></div>';
     }).join('') +
     (agentById('muse-principal') ? '' :
-      '<div class="actions" style="margin:8px 0"><button class="btn" onclick="copyBadge(\'muse-principal\')">🪪 Crachá · Muse Principal (Gerente)</button></div>') +
+      '<div class="actions" style="margin:8px 0"><button class="btn" onclick="copyBadge(\'muse-principal\')">Crachá · Muse Principal (Gerente)</button></div>') +
     '<div class="rowbtns"><button class="btn-ghost" style="flex:1" onclick="closeModal()">Fechar</button></div>');
 }
 function contractModal(){
@@ -4569,6 +4519,9 @@ function contextoMemoriaProjeto(){
   return partes.join('\n\n');
 }
 function callApi(a, mission, promptPronto, opcoes){
+  return comReserva(a, function(quem){ return chamarProvedor(quem, mission, promptPronto, opcoes); });
+}
+function chamarProvedor(a, mission, promptPronto, opcoes){
   var prov = apiFor(a);
   if (!prov) {
     var escolhido = provedorDoAgente(a);
@@ -4596,7 +4549,8 @@ function callApi(a, mission, promptPronto, opcoes){
     var ctx = contextoMemoriaProjeto();
     if (ctx) user += '\n\nMemória e projeto da equipe (contexto):\n' + ctx;
   }
-  if (prov === 'gemini') return chamarGemini(key, model, system, user, nivel);
+  if (opcoes && opcoes.instrucoes) user += '\n\n' + opcoes.instrucoes;
+  if (prov === 'gemini') return chamarGemini(key, model, system, user, nivel, a.id);
   var chamada = C.montarChamadaProvedor(prov, { chave:key, modelo:model,
     nivel:nivel, urlBase:S.settings.urls.compativel, system:system,
     user:user, sessao:'agentes-superior-' + (a.id || 'equipe') });
@@ -4607,8 +4561,9 @@ function callApi(a, mission, promptPronto, opcoes){
     JSON.stringify(chamada.body)).then(function(r){
     var j; try { j = JSON.parse(r.text); } catch(e){ j = null; }
     // Erro em portugues e SEM a chave (nunca vai para tela/log/sala).
-    if (!r.ok || !j) throw new Error(C.provedorErroPt(prov, r.status, r.text, key));
+    if (!r.ok || !j) throw Object.assign(new Error(C.provedorErroPt(prov, r.status, r.text, key)), { status:r.status });
     var texto = C.extrairTextoResposta(prov, j);
+    somarConsumo(a.id, C.tokensDaResposta(j, system + user, texto));
     if (!texto.trim()) throw new Error('o ' +
       C.PROVEDORES_API[prov].nome + ' respondeu vazio (modelo ' + model +
       '). Confira o nome do modelo em Ajustes ou tente de novo.');
@@ -4622,11 +4577,11 @@ function callApi(a, mission, promptPronto, opcoes){
    oficial, nunca no endereco. */
 function erroGemini(status, corpo){
   var info = C.geminiErrorPt(status, corpo);
-  var e = new Error(info.mensagem); e.tipoGemini = info.tipo; e.detalheGemini = info.detalhe;
+  var e = new Error(info.mensagem); e.status = status; e.tipoGemini = info.tipo; e.detalheGemini = info.detalhe;
   return e;
 }
 var ultimaProvaGemini = null;
-function chamarGeminiModelo(key, model, system, user, nivel){
+function chamarGeminiModelo(key, model, system, user, nivel, agente){
   var chamada = C.montarChamadaProvedor('gemini', { chave:key,
     modelo:model, nivel:nivel || 'padrao', system:system, user:user });
   return httpReq('POST', chamada.url, chamada.headers,
@@ -4638,6 +4593,7 @@ function chamarGeminiModelo(key, model, system, user, nivel){
       servico:'generativelanguage.googleapis.com (serviço oficial do Google)',
       quando:Date.now() };
     var texto = C.extrairTextoResposta('gemini', j);
+    somarConsumo(agente, C.tokensDaResposta(j, system + user, texto));
     if (!texto.trim()) {
       var cand = j.candidates && j.candidates[0];
       var motivo = (j.promptFeedback && j.promptFeedback.blockReason) ||
@@ -4647,7 +4603,7 @@ function chamarGeminiModelo(key, model, system, user, nivel){
     return texto;
   });
 }
-function chamarGemini(key, modelSalvo, system, user, nivel){
+function chamarGemini(key, modelSalvo, system, user, nivel, agente){
   if (!key) return Promise.reject(erroGemini(400,
     JSON.stringify({error:{status:'API_KEY_INVALID',message:'API key not valid'}})));
   return httpReq('GET',
@@ -4666,7 +4622,7 @@ function chamarGemini(key, modelSalvo, system, user, nivel){
       if (i >= candidatos.length) throw ultimoErro ||
         erroGemini(404, JSON.stringify({error:{message:'model not found'}}));
       var model = candidatos[i++];
-      return chamarGeminiModelo(key, model, system, user, nivel).then(function(texto){
+      return chamarGeminiModelo(key, model, system, user, nivel, agente).then(function(texto){
         if (S.settings.models.gemini !== model) {
           S.settings.models.gemini = model; save();
         }
@@ -4681,13 +4637,10 @@ function chamarGemini(key, modelSalvo, system, user, nivel){
   });
 }
 function runApiAgents(list, mission){
-  // v3.98: cada agente tem a fila dele. Ocupado nao recebe chamada
-  // paralela: a missao espera na ordem, e o dono pode mandar
-  // agora/forcar, parar (sem pausar a fila) ou pausar/retomar.
   (list || []).forEach(function(a){
     var r = enfileirarParaAgente(a, { texto:mission, tipo:'missao' });
     if (!r.comecou)
-      toast('⏳ Missão na fila de @' + a.name + ' (posição ' + r.posicao + ')');
+      toast('Missão na fila de @' + a.name + ' (posição ' + r.posicao + ')');
   });
 }
 
@@ -4707,16 +4660,16 @@ function geminiBridgeHtml(){
   var comChave = !!S.settings.keys.gemini;
   var h = '<p class="note"><b>Gemini · Pesquisador e apoio</b> entra na Sala da Equipe por esta ponte. ' +
     'A conta comum dele não acessa a sala sozinha; o aplicativo lê o chamado do dono ou do Gerente, leva ao Gemini e traz a resposta de volta como ele.</p>';
-  h += '<p class="note">✦ <b>Gemini original do Google</b> · modelo <b>' +
+  h += '<p class="note"><b>Gemini original do Google</b> · modelo <b>' +
     esc(S.settings.models.gemini || DEFAULT_MODELS.gemini) + '</b> · serviço oficial ' +
     'generativelanguage.googleapis.com. É o mesmo Gemini oficial da sua conta, ' +
     'mas em conversa separada: o Gemini do chat não vê esta conversa da sala ' +
     'e este aqui não vê o chat de lá, por isso um diz que não é o outro.</p>';
   if (ponte.confirmacao && ponte.confirmacao.texto)
-    h += '<p class="note">' + (ponte.confirmacao.ok ? '✅ ' : '⚠️ ') +
+    h += '<p class="note">' + (ponte.confirmacao.ok ? '' : '<b>Atenção:</b> ') +
       esc(ponte.confirmacao.texto) + '</p>';
   h += '<p class="note"><b>Situação:</b> ' + (ponte.ligado === false ? 'ponte desligada'
-    : comChave ? '✅ ligada com chave oficial: responde sozinho quando chamado pelo nome'
+    : comChave ? 'ligada com chave oficial: responde sozinho quando chamado pelo nome'
     : 'ligada sem chave: gera texto pronto para colar no Gemini e recebe o retorno colado') +
     (pendentes ? ' · ' + pendentes + ' chamado(s) aguardando retorno' : '') + '.</p>';
   h += '<label>Chave oficial do Gemini (fica só neste aparelho, nunca aparece na conversa)</label>' +
@@ -4724,16 +4677,16 @@ function geminiBridgeHtml(){
   h += '<label>Nome do modelo do Gemini</label><input id="gemini_bridge_model" value="'+
     esc(S.settings.models.gemini || DEFAULT_MODELS.gemini)+'" placeholder="'+DEFAULT_MODELS.gemini+'">';
   if (ponte.teste && ponte.teste.texto)
-    h += '<p class="note">' + (ponte.teste.ok ? '✅ ' : '⚠️ ') + esc(ponte.teste.texto) + '</p>';
-  h += '<div class="actions"><button class="btn" onclick="salvarPonteGemini()">🔐 Salvar chave da ponte</button>' +
-    '<button class="btn" onclick="testarChaveGemini()">🧪 Testar chave do Gemini</button></div>';
-  h += '<div class="actions"><button class="btn" onclick="confirmarGeminiOriginal()">✦ Confirmar Gemini original</button></div>';
-  h += '<div class="actions"><button class="btn" onclick="testarPonteGemini()">✦ Chamar o Gemini agora</button></div>';
+    h += '<p class="note">' + (ponte.teste.ok ? '' : '<b>Atenção:</b> ') + esc(ponte.teste.texto) + '</p>';
+  h += '<div class="actions"><button class="btn" onclick="salvarPonteGemini()">Salvar chave da ponte</button>' +
+    '<button class="btn" onclick="testarChaveGemini()">Testar chave do Gemini</button></div>';
+  h += '<div class="actions"><button class="btn" onclick="confirmarGeminiOriginal()">Confirmar Gemini original</button></div>';
+  h += '<div class="actions"><button class="btn" onclick="testarPonteGemini()">Chamar o Gemini agora</button></div>';
   h += '<div class="actions"><button class="btn" onclick="alternarPonteGemini()">'+
     (ponte.ligado === false ? 'Ligar ponte do Gemini' : 'Desligar ponte do Gemini')+'</button>' +
     '<button class="btn" onclick="openAgent(\''+g.id+'\')">Abrir conta do Gemini</button></div>';
   if (pendentes)
-    h += '<div class="actions"><button class="btn" onclick="geminiPendenteModal()">📋 Ver chamado aguardando retorno</button></div>';
+    h += '<div class="actions"><button class="btn" onclick="geminiPendenteModal()">Ver chamado aguardando retorno</button></div>';
   h += '<p class="note">Sem chave também funciona: quando o dono ou o Gerente chamar “Gemini” na conversa, aparece o botão de copiar o texto pronto. ' +
     'Cole na conta do Gemini, copie a resposta dele e registre o retorno aqui; ela entra na conversa geral como <b>Gemini · Pesquisador e apoio</b>.</p>';
   return h;
@@ -4777,14 +4730,14 @@ function testarChaveGemini(){
     S.settings.geminiBridge.teste = { ok:true, quando:Date.now(),
       texto:'Chave certa e modelo certo (' + S.settings.models.gemini +
         '): o Gemini respondeu ao teste. Pode chamar ele na conversa.' };
-    save(); render(); toast('✅ Chave do Gemini certa');
+    save(); render(); toast('Chave do Gemini certa');
     verificarPonteGemini();
   })
   .catch(function(e){
     S.settings.geminiBridge.teste = { ok:false, quando:Date.now(),
       texto:'Teste não passou: ' + e.message +
         ' Enquanto isso, o texto pronto continua funcionando.' };
-    save(); render(); toast('⚠️ ' + e.message);
+    save(); render(); toast(e.message);
   });
 }
 function confirmarGeminiOriginal(){
@@ -4815,13 +4768,13 @@ function confirmarGeminiOriginal(){
         '. Ele respondeu: “' + String(texto).replace(/\s+/g,' ').slice(0,160) +
         '” É o mesmo Gemini da sua conta, só que em conversa separada: ' +
         'um não vê nem lembra da conversa do outro.' };
-    save(); render(); toast('✅ Gemini original confirmado');
+    save(); render(); toast('Gemini original confirmado');
   })
   .catch(function(e){
     S.settings.geminiBridge.confirmacao = { ok:false, quando:Date.now(),
       texto:'Não consegui confirmar agora porque ' + e.message +
         ' Toque Testar chave do Gemini para ver o motivo exato.' };
-    save(); render(); toast('⚠️ ' + e.message);
+    save(); render(); toast(e.message);
   });
 }
 function testarPonteGemini(){
@@ -4874,7 +4827,7 @@ function verificarPonteGemini(){
   if (!S.settings.keys.gemini) {
     ponte.pendentes[chave] = { chamado:chamado, criado:Date.now(), de:chamadoMsg.agentName || 'Dono' };
     S.messages.push({ id:C.uid(), from:'system', time:Date.now(),
-      text:'✦ Ponte do Gemini: chamado levado para o Gemini, Pesquisador e apoio. Como ainda não há chave oficial salva, copie o texto pronto, cole na conta dele e registre o retorno. [ponte-gemini:'+chave+']' });
+      text:'Ponte do Gemini: chamado levado para o Gemini, Pesquisador e apoio. Como ainda não há chave oficial salva, copie o texto pronto, cole na conta dele e registre o retorno. [ponte-gemini:'+chave+']' });
     tarefaPonteGemini(chamado, 'fazendo');
     save(); render(); syncNow(false);
     return;
@@ -4901,7 +4854,7 @@ function verificarPonteGemini(){
       delete ponte.processados[chave];
       ponte.pendentes[chave] = { chamado:chamado, criado:Date.now(), erro:String(e.message || e).slice(0,220) };
       S.messages.push({ id:C.uid(), from:'system', time:Date.now(),
-        text:'⚠️ Ponte do Gemini: não consegui trazer a resposta automática porque ' + e.message + '. Use o texto pronto abaixo ou o botão Testar chave do Gemini em Ajustes → Ponte do Gemini. [ponte-gemini:'+chave+']' });
+        text:'Ponte do Gemini: não consegui trazer a resposta automática porque ' + e.message + '. Use o texto pronto abaixo ou o botão Testar chave do Gemini em Ajustes → Ponte do Gemini. [ponte-gemini:'+chave+']' });
       save(); render(); syncNow(false);
     })
     .then(function(){
@@ -4926,7 +4879,7 @@ function copiarTextoPonteGemini(chave){
 function retornoPonteGeminiModal(chave){
   var p = S.settings.geminiBridge.pendentes[chave];
   if (!p) { toast('Esse chamado já foi respondido'); return; }
-  showModal('<h3>✦ Retorno do Gemini</h3><div class="sub">Cole aqui a resposta que o Gemini deu na conta dele. ' +
+  showModal('<h3>Retorno do Gemini</h3><div class="sub">Cole aqui a resposta que o Gemini deu na conta dele. ' +
     'Ela entra na conversa geral como <b>Gemini · Pesquisador e apoio</b>.</div>' +
     '<label>Chamado</label><textarea rows="3" readonly>'+esc(p.chamado)+'</textarea>' +
     '<label>Resposta do Gemini</label><textarea id="gemini_retorno" rows="6" placeholder="Cole a resposta dele aqui"></textarea>' +
@@ -4948,8 +4901,8 @@ function salvarRetornoPonteGemini(chave){
 function geminiPendenteModal(){
   var atual = geminiPendenteAtual();
   if (!atual) { toast('Nenhum chamado do Gemini aguardando retorno'); return; }
-  showModal('<h3>✦ Chamado do Gemini aguardando</h3><div class="sub">'+esc(atual.pendente.chamado)+'</div>' +
-    '<div class="rowbtns"><button class="btn" style="flex:1" onclick="copiarTextoPonteGemini(\''+esc(atual.chave)+'\')">📋 Copiar texto pronto</button></div>' +
+  showModal('<h3>Chamado do Gemini aguardando</h3><div class="sub">'+esc(atual.pendente.chamado)+'</div>' +
+    '<div class="rowbtns"><button class="btn" style="flex:1" onclick="copiarTextoPonteGemini(\''+esc(atual.chave)+'\')">Copiar texto pronto</button></div>' +
     '<div class="rowbtns"><button class="btn" style="flex:1" onclick="openAgent(\''+C.GEMINI_BRIDGE.id+'\')">Abrir conta do Gemini</button>' +
     '<button class="btn-lime" style="flex:1" onclick="retornoPonteGeminiModal(\''+esc(atual.chave)+'\')">Registrar retorno</button></div>' +
     '<div class="rowbtns"><button class="btn-ghost" style="flex:1" onclick="closeModal()">Fechar</button></div>');
@@ -4968,7 +4921,7 @@ function museFlowHtml(){
   garantirMuseExecutorFlow();
   var ponte = S.settings.flowBridge;
   var pendentes = Object.keys(ponte.pendentes || {}).length;
-  var h = '<div class="sec"><h2>🤖 Muse Principal · executor do Flow</h2><span>imagem e vídeo</span></div>';
+  var h = '<div class="sec"><h2>Muse Principal · executor do Flow</h2><span>imagem e vídeo</span></div>';
   h += '<p class="note"><b>Sem categoria Flow separada:</b> o <b>Muse Principal</b> é o ' +
     '<b>Gerente e executor do Flow · imagem e vídeo</b>. A conta do <b>Google Flow oficial</b> ' +
     '(flow.google.com) fica <b>conectada, com a sessão guardada</b> — ele gera sem pedir login ' +
@@ -4980,14 +4933,14 @@ function museFlowHtml(){
     'resultado volta <b>aqui, neste chat do aplicativo onde a ordem foi dada</b>, e para o mural, com <b>Aprovar/Recusar</b>. ' +
     '<b>Regra definitiva:</b> ordem dada aqui, resultado aqui; ordem dada no chat principal, resultado lá — sempre no mesmo lugar da ordem.</p>';
   h += '<p class="note"><b>Situação:</b> ' + (ponte.ligado === false ? 'executor do Flow desligado'
-    : (ponte.sessaoConectada ? '✅ sessão do Flow conectada' : '○ sessão do Flow ainda não confirmada neste aparelho')) +
+    : (ponte.sessaoConectada ? 'sessão do Flow conectada' : '○ sessão do Flow ainda não confirmada neste aparelho')) +
     (pendentes ? ' · ' + pendentes + ' missão(ões): ' +
       Object.keys(ponte.pendentes).map(function(k){ return C.flowEstadoLabel(ponte.pendentes[k].estado); }).join(' · ') : '') + '.</p>';
-  h += '<div class="actions"><button class="btn" onclick="abrirFlowOficial()">≋ Abrir Flow oficial conectado</button></div>';
-  h += '<div class="actions"><button class="btn" onclick="pedirFlowAgora(\'imagem\')">🖼️ Pedir imagem ao Muse no Flow</button>' +
-    '<button class="btn" onclick="pedirFlowAgora(\'video\')">🎬 Pedir vídeo ao Muse no Flow</button></div>';
+  h += '<div class="actions"><button class="btn" onclick="abrirFlowOficial()">Abrir Flow oficial conectado</button></div>';
+  h += '<div class="actions"><button class="btn" onclick="pedirFlowAgora(\'imagem\')">Pedir imagem ao Muse no Flow</button>' +
+    '<button class="btn" onclick="pedirFlowAgora(\'video\')">Pedir vídeo ao Muse no Flow</button></div>';
   if (pendentes)
-    h += '<div class="actions"><button class="btn" onclick="flowPendenteModal()">📋 Ver missão aguardando resultado</button></div>';
+    h += '<div class="actions"><button class="btn" onclick="flowPendenteModal()">Ver missão aguardando resultado</button></div>';
   h += '<div class="actions"><button class="btn" onclick="alternarPonteFlow()">' +
     (ponte.ligado === false ? 'Ligar executor do Flow do Muse' : 'Desligar executor do Flow do Muse') + '</button></div>';
   h += '<p class="note">Desligar aqui <b>não apaga a conexão</b> do Google Flow nem a sessão guardada. ' +
@@ -4998,7 +4951,7 @@ function alternarPonteFlow(){
   S.settings.flowBridge.ligado = S.settings.flowBridge.ligado === false;
   if (S.settings.flowBridge.ligado) garantirMuseExecutorFlow();
   save(); render();
-  toast(S.settings.flowBridge.ligado ? 'Executor do Flow do Muse ligado ✅ sessão continua conectada'
+  toast(S.settings.flowBridge.ligado ? 'Executor do Flow do Muse ligado: a sessão continua conectada'
     : 'Executor do Flow desligado — conexão do Flow guardada, sem apagar');
   verificarPonteFlow();
 }
@@ -5111,7 +5064,7 @@ function verificarPonteFlow(){
     comando:C.flowComando(chamado), criado:Date.now(),
     de:chamadoMsg.agentName || 'Dono' };
   S.messages.push({ id:C.uid(), from:'system', time:Date.now(),
-    text:'🤖 Muse Principal · Gerente e executor do Flow: missão de ' + tipo + ' recebida. ' +
+    text:'Muse Principal · Gerente e executor do Flow: missão de ' + tipo + ' recebida. ' +
       (ponte.sessaoConectada
         ? 'A sessão do Google Flow está conectada: toque em Muse, faça no Flow por mim — ele dá o comando escondido, gera sem pedir login de novo e traz o resultado aqui, neste chat do aplicativo onde a ordem foi dada.'
         : 'Toque em Muse, faça no Flow por mim e logue uma vez na página oficial; depois a sessão fica guardada e ele gera sem pedir login toda vez.') +
@@ -5134,7 +5087,7 @@ function retornoPonteFlowModal(chave){
   var p = S.settings.flowBridge.pendentes[chave];
   if (!p) { toast('Essa missão de imagem/vídeo já foi concluída'); return; }
   p.estado = 'trazendo'; save();
-  showModal('<h3>🤖 Trazer resultado do Muse no Flow</h3><div class="sub">Escolha a ' +
+  showModal('<h3>Trazer resultado do Muse no Flow</h3><div class="sub">Escolha a ' +
     esc(p.tipo || 'imagem') + ' gerada no Google Flow conectado, ou cole o endereço dela. ' +
     'Ela entra na conversa geral como <b>anexo do Muse Principal, executor do Flow</b> e no mural, ' +
     'com <b>Aprovar/Recusar</b>.</div>' +
@@ -5195,14 +5148,14 @@ function salvarRetornoPonteFlow(chave){
 function flowPendenteModal(){
   var atual = flowPendenteAtual();
   if (!atual) { toast('Nenhuma missão de imagem/vídeo aguardando resultado'); return; }
-  showModal('<h3>🤖 Missão do Muse no Flow aguardando</h3><div class="sub">' +
+  showModal('<h3>Missão do Muse no Flow aguardando</h3><div class="sub">' +
     esc(atual.pendente.tipo || 'imagem') + ' · ' + esc(atual.pendente.chamado) + '</div>' +
     '<div class="sub">'+esc(C.flowEstadoLabel(atual.pendente.estado))+' — quem executa é o Muse Principal; sessão conectada, só logue de novo se ela cair.</div>' +
-    '<div class="rowbtns"><button class="btn-lime" style="flex:1" onclick="pedirMuseFlow(\''+esc(atual.chave)+'\')">🤖 Muse, faça no Flow por mim</button></div>' +
-    '<div class="rowbtns"><button class="btn" style="flex:1" onclick="abrirFlowOficial(\''+esc(atual.chave)+'\')">≋ Abrir Flow oficial conectado</button>' +
-    '<button class="btn" style="flex:1" onclick="confirmarLoginFlow(\''+esc(atual.chave)+'\')">✅ Sessão caiu e já loguei</button></div>' +
+    '<div class="rowbtns"><button class="btn-lime" style="flex:1" onclick="pedirMuseFlow(\''+esc(atual.chave)+'\')">Muse, faça no Flow por mim</button></div>' +
+    '<div class="rowbtns"><button class="btn" style="flex:1" onclick="abrirFlowOficial(\''+esc(atual.chave)+'\')">Abrir Flow oficial conectado</button>' +
+    '<button class="btn" style="flex:1" onclick="confirmarLoginFlow(\''+esc(atual.chave)+'\')">Sessão caiu e já loguei</button></div>' +
     '<div class="rowbtns">' +
-    '<button class="btn-lime" style="flex:1" onclick="retornoPonteFlowModal(\''+esc(atual.chave)+'\')">📎 Trazer resultado</button></div>' +
+    '<button class="btn-lime" style="flex:1" onclick="retornoPonteFlowModal(\''+esc(atual.chave)+'\')">Trazer resultado</button></div>' +
     '<div class="rowbtns"><button class="btn-ghost" style="flex:1" onclick="closeModal()">Fechar</button></div>');
 }
 setInterval(function(){ verificarPonteFlow(); }, 5000);
@@ -5220,7 +5173,7 @@ function museCanvaHtml(){
   garantirMuseExecutorCanva();
   var ponte = S.settings.canvaBridge;
   var pendentes = Object.keys(ponte.pendentes || {}).length;
-  var h = '<div class="sec"><h2>🎨 Muse Principal · executor do Canva</h2><span>arte e design</span></div>';
+  var h = '<div class="sec"><h2>Muse Principal · executor do Canva</h2><span>arte e design</span></div>';
   h += '<p class="note"><b>Sem categoria Canva separada:</b> o <b>Muse Principal</b> é o ' +
     '<b>Gerente e executor do Canva · arte e design</b>, igual ao Flow. Você <b>só loga</b> ' +
     'na página oficial do <b>Canva</b> (canva.com, com Google ou e-mail) e ele <b>termina escondido</b>: ' +
@@ -5232,14 +5185,14 @@ function museCanvaHtml(){
     'com <b>Aprovar/Recusar</b> e tocar para <b>visualizar, dar zoom e baixar</b>. ' +
     '<b>Regra definitiva:</b> ordem dada aqui, resultado aqui; ordem dada no chat principal, resultado lá.</p>';
   h += '<p class="note"><b>Situação:</b> ' + (ponte.ligado === false ? 'executor do Canva desligado'
-    : (ponte.sessaoConectada ? '✅ Canva conectado neste aparelho' : '○ aguardando você logar uma vez no Canva oficial')) +
+    : (ponte.sessaoConectada ? 'Canva conectado neste aparelho' : '○ aguardando você logar uma vez no Canva oficial')) +
     (pendentes ? ' · ' + pendentes + ' missão(ões): ' +
       Object.keys(ponte.pendentes).map(function(k){ return C.canvaEstadoLabel(ponte.pendentes[k].estado); }).join(' · ') : '') + '.</p>';
-  h += '<div class="actions"><button class="btn" onclick="abrirCanvaOficial()">🎨 Abrir Canva oficial — só logar</button></div>';
-  h += '<div class="actions"><button class="btn" onclick="pedirCanvaAgora(\'cartaz\')">🖼️ Pedir cartaz ao Muse no Canva</button>' +
-    '<button class="btn" onclick="pedirCanvaAgora(\'post\')">📱 Pedir post ao Muse no Canva</button></div>';
+  h += '<div class="actions"><button class="btn" onclick="abrirCanvaOficial()">Abrir Canva oficial — só logar</button></div>';
+  h += '<div class="actions"><button class="btn" onclick="pedirCanvaAgora(\'cartaz\')">Pedir cartaz ao Muse no Canva</button>' +
+    '<button class="btn" onclick="pedirCanvaAgora(\'post\')">Pedir post ao Muse no Canva</button></div>';
   if (pendentes)
-    h += '<div class="actions"><button class="btn" onclick="canvaPendenteModal()">📋 Ver arte aguardando resultado</button></div>';
+    h += '<div class="actions"><button class="btn" onclick="canvaPendenteModal()">Ver arte aguardando resultado</button></div>';
   h += '<div class="actions"><button class="btn" onclick="alternarPonteCanva()">' +
     (ponte.ligado === false ? 'Ligar executor do Canva do Muse' : 'Desligar executor do Canva do Muse') + '</button></div>';
   h += '<p class="note">Login é só na página oficial do Canva: o aplicativo <b>nunca pede sua senha</b>. ' +
@@ -5250,7 +5203,7 @@ function alternarPonteCanva(){
   S.settings.canvaBridge.ligado = S.settings.canvaBridge.ligado === false;
   if (S.settings.canvaBridge.ligado) garantirMuseExecutorCanva();
   save(); render();
-  toast(S.settings.canvaBridge.ligado ? 'Executor do Canva do Muse ligado 🎨 você só loga, ele termina escondido'
+  toast(S.settings.canvaBridge.ligado ? 'Executor do Canva do Muse ligado: você só loga, ele termina escondido'
     : 'Executor do Canva desligado — conta e designs guardados, sem apagar');
   verificarPonteCanva();
 }
@@ -5361,7 +5314,7 @@ function verificarPonteCanva(){
     comando:C.canvaComando(chamado), criado:Date.now(),
     de:chamadoMsg.agentName || 'Dono' };
   S.messages.push({ id:C.uid(), from:'system', time:Date.now(),
-    text:'🎨 Muse Principal · Gerente e executor do Canva: missão de ' + tipo + ' recebida. ' +
+    text:'Muse Principal · Gerente e executor do Canva: missão de ' + tipo + ' recebida. ' +
       (ponte.sessaoConectada
         ? 'Canva conectado: toque em Muse, faça no Canva por mim — ele termina escondido com modelo, baixa em ' + C.canvaFormato(chamado) + ' e traz o resultado aqui, neste chat do aplicativo onde a ordem foi dada.'
         : 'Toque em Abrir Canva oficial e só logue com Google ou e-mail; depois toque em Já loguei — o Muse termina escondido e traz a arte aqui, onde a ordem foi dada.') +
@@ -5384,7 +5337,7 @@ function retornoPonteCanvaModal(chave){
   var p = S.settings.canvaBridge.pendentes[chave];
   if (!p) { toast('Essa missão de arte já foi concluída'); return; }
   p.estado = 'trazendo'; save();
-  showModal('<h3>🎨 Trazer resultado do Muse no Canva</h3><div class="sub">Escolha a ' +
+  showModal('<h3>Trazer resultado do Muse no Canva</h3><div class="sub">Escolha a ' +
     esc(p.tipo || 'arte') + ' baixada do Canva oficial (imagem, vídeo ou PDF), ou cole o endereço dela. ' +
     'Ela entra na conversa geral como <b>anexo do Muse Principal, executor do Canva</b> e no mural, ' +
     'com <b>Aprovar/Recusar</b> e visualizar com zoom/download.</div>' +
@@ -5445,14 +5398,14 @@ function salvarRetornoPonteCanva(chave){
 function canvaPendenteModal(){
   var atual = canvaPendenteAtual();
   if (!atual) { toast('Nenhuma missão de arte aguardando resultado'); return; }
-  showModal('<h3>🎨 Missão do Muse no Canva aguardando</h3><div class="sub">' +
+  showModal('<h3>Missão do Muse no Canva aguardando</h3><div class="sub">' +
     esc(atual.pendente.tipo || 'arte') + ' · ' + esc(atual.pendente.chamado) + '</div>' +
     '<div class="sub">'+esc(C.canvaEstadoLabel(atual.pendente.estado))+' — quem executa é o Muse Principal; você só loga e ele termina escondido.</div>' +
-    '<div class="rowbtns"><button class="btn-lime" style="flex:1" onclick="pedirMuseCanva(\''+esc(atual.chave)+'\')">🤖 Muse, faça no Canva por mim</button></div>' +
-    '<div class="rowbtns"><button class="btn" style="flex:1" onclick="abrirCanvaOficial(\''+esc(atual.chave)+'\')">🎨 Abrir Canva oficial</button>' +
-    '<button class="btn" style="flex:1" onclick="confirmarLoginCanva(\''+esc(atual.chave)+'\')">✅ Já loguei — Muse pode criar</button></div>' +
+    '<div class="rowbtns"><button class="btn-lime" style="flex:1" onclick="pedirMuseCanva(\''+esc(atual.chave)+'\')">Muse, faça no Canva por mim</button></div>' +
+    '<div class="rowbtns"><button class="btn" style="flex:1" onclick="abrirCanvaOficial(\''+esc(atual.chave)+'\')">Abrir Canva oficial</button>' +
+    '<button class="btn" style="flex:1" onclick="confirmarLoginCanva(\''+esc(atual.chave)+'\')">Já loguei — Muse pode criar</button></div>' +
     '<div class="rowbtns">' +
-    '<button class="btn-lime" style="flex:1" onclick="retornoPonteCanvaModal(\''+esc(atual.chave)+'\')">📎 Trazer resultado</button></div>' +
+    '<button class="btn-lime" style="flex:1" onclick="retornoPonteCanvaModal(\''+esc(atual.chave)+'\')">Trazer resultado</button></div>' +
     '<div class="rowbtns"><button class="btn-ghost" style="flex:1" onclick="closeModal()">Fechar</button></div>');
 }
 setInterval(function(){ verificarPonteCanva(); }, 5000);
@@ -5530,7 +5483,7 @@ function guestDbCheck(silencioso){
         save();
         if (document.querySelector('.modal') && screen === 'chat') guestFriendsModalSemConferir();
         else if (screen === 'ajustes') render();
-        if (!silencioso) toast('✅ Banco dos convidados funcionando');
+        if (!silencioso) toast('Banco dos convidados funcionando');
         return true;
       }).catch(function(e){
         if (guestSqlMissing(e)) {
@@ -5552,40 +5505,40 @@ function guestFriendsModalSemConferir(){
 function convidadosHtml(){
   var lista = S.settings.team.convidados || [];
   var vivos = C.guestActiveCount(lista, Date.now());
-  var h = '<div class="sec"><h2>👥 Convidados</h2><span>' + vivos + ' de ' + C.GUEST_MAX + ' pessoas</span></div>';
+  var h = '<div class="sec"><h2>Convidados</h2><span>' + vivos + ' de ' + C.GUEST_MAX + ' pessoas</span></div>';
   h += '<p class="note">Chame até <b>8 pessoas</b> para trabalhar junto com as IAs nos seus projetos. ' +
     'Você escolhe o <b>tempo do convite</b> e o que cada um pode fazer, e pode <b>desligar a permissão na hora</b> ' +
     '(ex.: quando for dormir): os funcionários param de obedecer e de responder, e só o Gerente avisa ' +
     '“' + esc(C.GUEST_REVOKED_MSG) + '”. Convidado nunca aprova/recusa, nunca muda permissão e pedido de ' +
     'dado privado seu ou dos funcionários é barrado com alerta para você.</p>';
   if (S.settings.team.convidadosSqlPendente)
-    h += '<p class="note" style="border:1px solid var(--danger);border-radius:14px;padding:10px">' +
+    h += '<p class="note aviso">' +
       '<b>Falta um passo no banco:</b> cole o texto dos convidados no Supabase para o convite valer de verdade. ' +
       'Sem isso, o convite fica só neste aparelho e o convidado ainda não entra.</p>' +
-      '<div class="actions"><button class="btn" onclick="guestSqlModal()">📋 Ver passo a passo e copiar o texto</button></div>';
-  h += '<div class="actions"><button class="btn" onclick="guestCreateModal()">🎟️ Convidar pessoa</button>' +
-       '<button class="btn" onclick="guestRegistroModal()">🧾 Registro dos convidados</button></div>';
-  h += '<div class="actions"><button class="btn" onclick="guestDbCheck(false)">🗄️ Conferir banco dos convidados</button></div>';
+      '<div class="actions"><button class="btn" onclick="guestSqlModal()">Ver passo a passo e copiar o texto</button></div>';
+  h += '<div class="actions"><button class="btn" onclick="guestCreateModal()">Convidar pessoa</button>' +
+       '<button class="btn" onclick="guestRegistroModal()">Registro dos convidados</button></div>';
+  h += '<div class="actions"><button class="btn" onclick="guestDbCheck(false)">Conferir banco dos convidados</button></div>';
   if (!lista.length)
     h += '<p class="note">Nenhum convidado ainda. Toque em <b>Convidar pessoa</b>, escolha tempo e permissões e mande o convite para ela colar no aplicativo.</p>';
   lista.forEach(function(g){
     var st = C.guestStatus(g, Date.now());
-    h += '<div class="task"><b>🎟️ ' + esc(g.nome) + '</b> <span class="chip' +
+    h += '<div class="task"><b>' + esc(g.nome) + '</b> <span class="chip' +
       (st === 'ativo' && g.registrado ? ' on' : '') + '">' + esc(guestStatusPt(g)) + '</span>' +
       '<p>' + esc(guestExpiryPt(g)) + '<br>' + esc(guestPermsPt(g)) + '</p><div class="row">';
     if (!g.revogado && st !== 'vencido') {
       h += g.ligado === false
-        ? '<button class="chip on" onclick="guestToggle(\'' + g.id + '\',true)">▶️ Ligar permissão</button>'
-        : '<button class="chip" onclick="guestToggle(\'' + g.id + '\',false)">⏸️ Desligar permissão</button>';
-      h += '<button class="chip" onclick="guestEditModal(\'' + g.id + '\')">✏️ Tempo e permissões</button>';
+        ? '<button class="chip on" onclick="guestToggle(\'' + g.id + '\',true)">Ligar permissão</button>'
+        : '<button class="chip" onclick="guestToggle(\'' + g.id + '\',false)">Desligar permissão</button>';
+      h += '<button class="chip" onclick="guestEditModal(\'' + g.id + '\')">Tempo e permissões</button>';
       h += '<button class="chip' + (g.permissoes && g.permissoes.editar_cidade ? ' on' : '') +
         '" onclick="guestToggleCidade(\'' + g.id + '\')">' +
         (g.permissoes && g.permissoes.editar_cidade
-          ? '🏙️ Pode editar a cidade: sim (tocar para desligar)'
-          : '🏙️ Pode editar a cidade: não (tocar para liberar)') + '</button>';
+          ? 'Pode editar a cidade: sim (tocar para desligar)'
+          : 'Pode editar a cidade: não (tocar para liberar)') + '</button>';
       if (g.credencial)
-        h += '<button class="chip" onclick="guestCopyInvite(\'' + g.id + '\')">📋 Copiar convite</button>';
-      h += '<button class="chip" style="color:var(--danger)" onclick="guestRevoke(\'' + g.id + '\')">🚫 Revogar convite</button>';
+        h += '<button class="chip" onclick="guestCopyInvite(\'' + g.id + '\')">Copiar convite</button>';
+      h += '<button class="chip" style="color:var(--perigo)" onclick="guestRevoke(\'' + g.id + '\')">Revogar convite</button>';
     } else {
       h += '<button class="chip" onclick="guestRemoveLocal(\'' + g.id + '\')">Remover da lista</button>';
     }
@@ -5595,10 +5548,10 @@ function convidadosHtml(){
 }
 function guestPermChecksHtml(prefix, permissoes){
   return C.GUEST_PERMISSIONS.map(function(p){
-    return '<label style="display:flex;gap:9px;align-items:flex-start;font-size:14px;color:var(--text);letter-spacing:0">' +
+    return '<label style="display:flex;gap:9px;align-items:flex-start;font-size:14px;color:var(--texto);letter-spacing:0">' +
       '<input type="checkbox" id="' + prefix + p.id + '" style="width:auto;margin-top:2px"' +
       (permissoes && permissoes[p.id] ? ' checked' : '') + '><span><b>' + esc(p.nome) +
-      '</b><br><small style="color:var(--muted)">' + esc(p.desc) + '</small></span></label>';
+      '</b><br><small style="color:var(--fraco)">' + esc(p.desc) + '</small></span></label>';
   }).join('');
 }
 function guestReadPerms(prefix){
@@ -5613,7 +5566,7 @@ function guestCreateModal(){
   if (C.guestActiveCount(S.settings.team.convidados, Date.now()) >= C.GUEST_MAX) {
     toast('Limite de 8 convidados. Revogue ou espere um convite vencer.'); return;
   }
-  showModal('<h3>🎟️ Convidar pessoa</h3><div class="sub">Ela entra colando o convite no aplicativo, só dentro do tempo e das permissões que você der. Você pode desligar ou revogar a hora que quiser.</div>' +
+  showModal('<h3>Convidar pessoa</h3><div class="sub">Ela entra colando o convite no aplicativo, só dentro do tempo e das permissões que você der. Você pode desligar ou revogar a hora que quiser.</div>' +
     '<label>Nome da pessoa</label><input id="guest_name" placeholder="Ex.: Maria">' +
     '<label>Tempo do convite</label><select id="guest_hours">' +
     '<option value="1">1 hora</option><option value="6">6 horas</option>' +
@@ -5674,14 +5627,14 @@ function guestRegister(g){
 function guestInviteModal(id, ok){
   var g = guestById(id); if (!g) return;
   var texto = C.guestInviteText(g, guestTeamForInvite());
-  showModal('<h3>🎟️ Convite de ' + esc(g.nome) + '</h3><div class="sub">' +
+  showModal('<h3>Convite de ' + esc(g.nome) + '</h3><div class="sub">' +
     (ok ? 'Convite ativo no banco. ' : '<b>Ainda não ativo fora deste aparelho:</b> falta o passo no banco. ') +
     esc(guestExpiryPt(g)) + '.<br>' + esc(guestPermsPt(g)) + '.</div>' +
     '<label>Convite curto para mandar para a pessoa</label>' +
     '<textarea id="guest_invite_text" rows="4" readonly>' + esc(texto) + '</textarea>' +
-    '<div class="rowbtns"><button class="btn-lime" style="flex:1" onclick="guestShareInvite(\'' + g.id + '\')">📤 Compartilhar convite</button>' +
-    '<button class="btn" style="flex:1" onclick="guestCopyInvite(\'' + g.id + '\')">📋 Copiar</button></div>' +
-    (ok ? '' : '<div class="rowbtns"><button class="btn" style="flex:1" onclick="guestSqlModal()">📋 Passo a passo do banco</button></div>') +
+    '<div class="rowbtns"><button class="btn-lime" style="flex:1" onclick="guestShareInvite(\'' + g.id + '\')">Compartilhar convite</button>' +
+    '<button class="btn" style="flex:1" onclick="guestCopyInvite(\'' + g.id + '\')">Copiar</button></div>' +
+    (ok ? '' : '<div class="rowbtns"><button class="btn" style="flex:1" onclick="guestSqlModal()">Passo a passo do banco</button></div>') +
     '<div class="rowbtns"><button class="btn-ghost" style="flex:1" onclick="closeModal()">Fechar</button></div>');
 }
 function guestCopyInvite(id){
@@ -5731,8 +5684,8 @@ function guestToggle(id, ligada){
   guestUpdateRemote(g).then(function(ok){
     render();
     toast(ligada
-      ? '▶️ Permissão de ' + g.nome + ' ligada' + (ok ? '' : ' (só neste aparelho por enquanto)')
-      : '⏸️ Permissão de ' + g.nome + ' desligada. Os funcionários param de responder; só o Gerente avisa.');
+      ? 'Permissão de ' + g.nome + ' ligada' + (ok ? '' : ' (só neste aparelho por enquanto)')
+      : 'Permissão de ' + g.nome + ' desligada. Os funcionários param de responder; só o Gerente avisa.');
     syncNow(false);
   });
 }
@@ -5743,8 +5696,8 @@ function guestToggleCidade(id){
   if (g.permissoes.editar_cidade) g.permissoes.mundo = true;
   save(); render();
   toast(g.permissoes.editar_cidade
-    ? '🏙️ ' + g.nome + ' agora pode editar a cidade e os cômodos do dono'
-    : '🏙️ ' + g.nome + ' não pode mais editar a cidade; só cria e mexe nos cômodos dele(a)');
+    ? g.nome + ' agora pode editar a cidade e os cômodos do dono'
+    : g.nome + ' não pode mais editar a cidade; só cria e mexe nos cômodos dele(a)');
   guestUpdateRemote(g);
   if (window.officePermissaoCidade)
     window.officePermissaoCidade(g.id, !!g.permissoes.editar_cidade);
@@ -5753,7 +5706,7 @@ function guestEditModal(id){
   var g = guestById(id); if (!g) return;
   var dt = g.expiraEm ? new Date(g.expiraEm - new Date().getTimezoneOffset() * 60000)
     .toISOString().slice(0,16) : '';
-  showModal('<h3>✏️ ' + esc(g.nome) + '</h3><div class="sub">Mude o tempo e as permissões. Vale na hora no banco.</div>' +
+  showModal('<h3>' + esc(g.nome) + '</h3><div class="sub">Mude o tempo e as permissões. Vale na hora no banco.</div>' +
     '<label>Nome</label><input id="guest_edit_name" value="' + esc(g.nome) + '">' +
     '<label>Vale até (vazio = sem prazo)</label><input id="guest_edit_expiry" type="datetime-local" value="' + esc(dt) + '">' +
     '<label>Permissões</label>' + guestPermChecksHtml('guest_edit_perm_', g.permissoes) +
@@ -5786,7 +5739,7 @@ function guestRevoke(id){
     return sbRpc('sala_revogar_convidado', { p_agente_id:g.id },
       S.settings.team.donoCredencial).then(function(){
         g.registrado = true; save(); render();
-        toast('🚫 Convite de ' + g.nome + ' revogado');
+        toast('Convite de ' + g.nome + ' revogado');
         syncNow(false);
       }).catch(function(e){
         if (guestSqlMissing(e)) S.settings.team.convidadosSqlPendente = true;
@@ -5800,7 +5753,7 @@ function guestRemoveLocal(id){
   save(); render();
 }
 function guestSqlModal(){
-  showModal('<h3>📋 Ativar convidados no banco</h3><div class="sub" style="line-height:1.6">' +
+  showModal('<h3>Ativar convidados no banco</h3><div class="sub" style="line-height:1.6">' +
     'É uma vez só, sem custo e sem mexer nas contas:<br>' +
     '1) Abra o site do <b>Supabase</b> e entre na sua conta.<br>' +
     '2) Abra o projeto <b>agentes-superior</b>.<br>' +
@@ -5809,7 +5762,7 @@ function guestSqlModal(){
     '5) Toque em <b>Run</b> e espere aparecer sucesso.<br>' +
     '6) Volte aqui e toque em <b>Atualizar a sala agora</b> em Ajustes.<br><br>' +
     'Não cole senha nenhuma no chat. Se der erro, me mande foto da tela do erro.</div>' +
-    '<div class="rowbtns"><button class="btn-lime" style="flex:1" onclick="guestCopySql()">📋 Copiar texto para colar no Supabase</button></div>' +
+    '<div class="rowbtns"><button class="btn-lime" style="flex:1" onclick="guestCopySql()">Copiar texto para colar no Supabase</button></div>' +
     '<div class="rowbtns"><button class="btn-ghost" style="flex:1" onclick="closeModal()">Fechar</button></div>');
 }
 function guestCopySql(){
@@ -5820,9 +5773,9 @@ function guestRegistroModal(){
   var locais = S.settings.team.registroConvidados || [];
   function html(lista){
     if (!lista.length)
-      return '<h3>🧾 Registro dos convidados</h3><div class="sub">Nada registrado ainda. Aqui aparece quem entrou, o que pediu e o que foi barrado, só para você.</div>' +
+      return '<h3>Registro dos convidados</h3><div class="sub">Nada registrado ainda. Aqui aparece quem entrou, o que pediu e o que foi barrado, só para você.</div>' +
         '<div class="rowbtns"><button class="btn-ghost" style="flex:1" onclick="closeModal()">Fechar</button></div>';
-    return '<h3>🧾 Registro dos convidados</h3><div class="sub">Quem entrou, o que pediu e o que foi barrado. Só você vê.</div>' +
+    return '<h3>Registro dos convidados</h3><div class="sub">Quem entrou, o que pediu e o que foi barrado. Só você vê.</div>' +
       lista.slice(0,60).map(function(r){
         var det = r.detalhe || {};
         var quem = det.nome || r.agente_id;
@@ -5861,7 +5814,7 @@ function guestSaveSession(){
   else localStorage.removeItem('agentes-superior-convidado');
 }
 function guestEnterModal(){
-  showModal('<h3>🎟️ Entrar como convidado</h3><div class="sub">Cole o convite curto que o dono mandou. Você entra só dentro do tempo e das permissões que ele liberou.</div>' +
+  showModal('<h3>Entrar como convidado</h3><div class="sub">Cole o convite curto que o dono mandou. Você entra só dentro do tempo e das permissões que ele liberou.</div>' +
     '<label>Convite curto</label><textarea id="guest_invite_input" rows="4" placeholder="Cole aqui o convite curto"></textarea>' +
     '<div class="rowbtns"><button class="btn-ghost" style="flex:1" onclick="closeModal()">Cancelar</button>' +
     '<button class="btn-lime" style="flex:1" onclick="guestEnter()">Entrar</button></div>');
@@ -5947,12 +5900,11 @@ function guestSync(manual){
 function guestMsgHtml(m){
   var meu = guestSession && m.agente_id === guestSession.id;
   var nome = meu ? 'Você (convidado)' : (m.autor_nome || 'Equipe');
-  var tag = meu ? '<span class="tag">🎟️ Convidado</span>'
-    : m.funcao === 'Convidado' ? '<span class="tag">🎟️ Convidado</span>'
+  var tag = meu ? '<span class="tag">Convidado</span>'
+    : m.funcao === 'Convidado' ? '<span class="tag">Convidado</span>'
     : m.agente_id === 'dono' ? '<span class="tag owner">Dono</span>'
     : '<span class="tag' + (m.funcao === 'Gerente' ? ' mgr' : '') + '">' + esc(m.funcao || 'Equipe') + '</span>';
-  return '<div class="msg' + (meu ? ' owner' : '') + '"><div class="avatar" style="background:#B388FF">' +
-    esc(nome.charAt(0).toUpperCase()) + '</div><div style="flex:1;min-width:0">' +
+  return '<div class="msg' + (meu ? ' owner' : '') + '">' + boneco(m.agente_id, nome, '#B388FF') + '<div style="flex:1;min-width:0">' +
     '<div class="who"><b>' + esc(nome) + '</b>' + tag + '<time>' +
     fmtTime(Date.parse(m.criado) || Date.now()) + '</time></div>' +
     '<div class="bubble">' + anexoHtml(m.texto) + '</div></div></div>';
@@ -5960,25 +5912,24 @@ function guestMsgHtml(m){
 function viewConvidado(){
   var h = header();
   if (!guestSession)
-    return h + '<div class="sec"><h2>🎟️ Convidado</h2></div>' +
+    return h + '<div class="sec"><h2>Convidado</h2></div>' +
       '<p class="note">Cole o convite que o dono mandou para entrar.</p>' +
-      '<div class="actions"><button class="btn" onclick="guestEnterModal()">🎟️ Entrar como convidado</button></div>';
+      '<div class="actions"><button class="btn" onclick="guestEnterModal()">Entrar como convidado</button></div>';
   var g = guestSessionGuest();
   var st = C.guestStatus(g, Date.now());
-  h += '<div class="chathead"><div class="avatar" style="background:#B388FF">' +
-    esc((g.nome || '?').charAt(0).toUpperCase()) + '</div><div><b>' + esc(g.nome) +
+  h += '<div class="chathead">' + boneco(g.id, g.nome, '#B388FF') + '<div><b>' + esc(g.nome) +
     ' · convidado</b><br><span>' + esc(guestStatusPt(g)) + ' · ' + esc(guestExpiryPt(g)) + '</span></div></div>';
   h += '<p class="note"><b>Suas permissões:</b> ' + esc(guestPermsPt(g)) +
     '. Você não aprova/recusa, não muda permissão e não pede dado privado do dono ou dos funcionários.</p>';
   if (guestData.erro)
-    h += '<p class="note" style="border:1px solid var(--danger);border-radius:14px;padding:10px">' + esc(guestData.erro) + '</p>';
+    h += '<p class="note aviso">' + esc(guestData.erro) + '</p>';
   if (st === 'desligado')
-    h += '<p class="note" style="border:1px solid var(--lime);border-radius:14px;padding:10px"><b>Muse Principal (Gerente):</b> ' +
+    h += '<p class="note aviso"><b>Muse Principal (Gerente):</b> ' +
       esc(C.GUEST_REVOKED_MSG) + '.</p>';
   if (guestData.aviso)
-    h += '<p class="note" style="border:1px solid var(--lime);border-radius:14px;padding:10px">' + esc(guestData.aviso) + '</p>';
+    h += '<p class="note aviso">' + esc(guestData.aviso) + '</p>';
   if (C.guestCan(g,'mundo'))
-    h += '<div class="actions"><button class="btn" onclick="go(\'escritorio\')">🏢 Entrar no mundo / joguinho</button></div>';
+    h += '<div class="actions"><button class="btn" onclick="go(\'escritorio\')">Entrar no mundo / joguinho</button></div>';
   if (C.guestCan(g,'ver_conversa') || st === 'desligado') {
     h += '<div class="sec"><h2>Conversa da equipe</h2><span>como convidado</span></div><div class="chatpad">';
     if (!guestData.messages.length)
@@ -6007,7 +5958,7 @@ function viewConvidado(){
   if (podeConversar || podePedir) {
     h += '<div class="composer">' +
       (C.guestCan(g,'enviar_arquivo')
-        ? '<label class="send" style="display:flex;align-items:center;justify-content:center;cursor:pointer" title="Enviar foto, vídeo ou arquivo">📎' +
+        ? '<label class="send" title="Enviar foto, vídeo ou arquivo">'+ic('clipe')+
           '<input type="file" style="display:none" onchange="guestEnviarAnexo(this)"></label>' : '') +
       '<select id="guest_tipo" style="width:auto;flex:0 0 118px;padding:9px">' +
       (podeConversar ? '<option value="mensagem">Conversar</option>' : '') +
@@ -6015,7 +5966,7 @@ function viewConvidado(){
       '</select>' +
       '<input id="guest_input" placeholder="Escreva como convidado..." ' +
       'onkeydown="if(event.key===\'Enter\')guestSend()">' +
-      '<button class="send" onclick="guestSend()">➤</button></div>';
+      '<button class="send" onclick="guestSend()" aria-label="Enviar">'+ic('enviar')+'</button></div>';
   } else if (st === 'ativo') {
     h += '<p class="note">O dono não liberou conversar nem pedir coisas para você por enquanto.</p>';
   }
@@ -6127,14 +6078,14 @@ function githubHtml(){
   var h = '<p class="note">Um toque só: abre direto a <b>página oficial de login do GitHub</b>, onde aparecem <b>Continue with Google</b>, <b>Continue with Apple</b> e e-mail. Você entra com a sua conta e autoriza; por trás, escondido, o <b>Muse termina todo o resto</b> e volta conectado. Sem copiar código, sem colar Client ID e sem senha no aplicativo.</p>';
   h += githubPedidoHtml(S.settings.githubPedido);
   if (g.login) {
-    h += '<div class="sec"><h2>🐙 Conta conectada</h2><span>@'+esc(g.login)+'</span></div>';
+    h += '<div class="sec"><h2>Conta conectada</h2><span>@'+esc(g.login)+'</span></div>';
     h += '<p class="note">'+(g.nome ? esc(g.nome)+' · ' : '')+'Permissão: criar/atualizar repositório e enviar arquivos do projeto, ' +
       'só depois que você aprovar nos botões da conversa.</p>';
-    h += '<div class="actions"><button class="btn" onclick="githubEnviarModal()">🐙 Enviar projeto ao GitHub</button>' +
+    h += '<div class="actions"><button class="btn" onclick="githubEnviarModal()">Enviar projeto ao GitHub</button>' +
       '<button class="btn" onclick="githubDesconectar()">Desconectar GitHub</button></div>';
     h += '<p class="note">Também dá para só pedir na conversa: “equipe, enviem o projeto para meu GitHub, repositório meu-projeto, privado”.</p>';
   } else {
-    h += '<div class="actions"><button class="btn-lime" style="flex:1;padding:16px;font-size:17px" onclick="githubEntrarAutomatico(false)">🐙 Entrar com GitHub</button></div>';
+    h += '<div class="actions"><button class="btn-lime" style="flex:1" onclick="githubEntrarAutomatico(false)">Entrar com GitHub</button></div>';
   }
   return h;
 }
@@ -6164,7 +6115,7 @@ function githubClientId(){
 function githubAutomacao(){
   S.messages.push({ id:C.uid(), from:'agent', agentId:'configurador-github',
     agentName:'Configurador do GitHub', role:'Configurador do GitHub', time:Date.now(),
-    text:'🤖 Automação do GitHub começando. Eu configuro com você: criação do aplicativo Agentes Superior com Enable Device Flow na página oficial logada por você, Client ID público salvo no seu Supabase, código de autorização grande aqui, conta conectada e projeto levado ao GitHub com sua aprovação. Nunca peço sua senha.' });
+    text:'Automação do GitHub começando. Eu configuro com você: criação do aplicativo Agentes Superior com Enable Device Flow na página oficial logada por você, Client ID público salvo no seu Supabase, código de autorização grande aqui, conta conectada e projeto levado ao GitHub com sua aprovação. Nunca peço sua senha.' });
   save(); syncNow(false);
   githubClientId().then(function(clientId){
     if ((S.settings.github||{}).login) { githubEnviarModal(); return; }
@@ -6191,11 +6142,11 @@ function githubAutomacaoDaConversa(mission){
    GitHub funcionando. Sem senha no chat, sem segredo guardado. */
 function githubPedidoHtml(ped){
   if (!ped || !ped.estado) return '';
-  var rotulos = { 'pedido enviado':'📨 Pedido enviado para a Sala da Equipe',
-    'configurando':'🤖 Configurando: o Muse configurador está cuidando',
-    'aguardando autorizacao':'🔐 Aguardando sua autorização no GitHub',
-    'pronto':'✅ Pronto: GitHub configurado e conectado' };
-  return '<p class="note" style="border:1px solid var(--lime);border-radius:14px;padding:10px">' +
+  var rotulos = { 'pedido enviado':'Pedido enviado para a Sala da Equipe',
+    'configurando':'Configurando: o Muse configurador está cuidando',
+    'aguardando autorizacao':'Aguardando sua autorização no GitHub',
+    'pronto':'Pronto: GitHub configurado e conectado' };
+  return '<p class="note aviso">' +
     '<b>Pedido ao Muse configurador:</b> ' + esc(rotulos[ped.estado] || ped.estado) +
     (ped.quando ? ' · ' + fmtTime(ped.quando) : '') + '</p>';
 }
@@ -6212,7 +6163,7 @@ function githubPedidoAtual(convidado){
 }
 function githubPedirConfiguracao(convidado){
   var id = 'ghcfg-' + Date.now().toString(36);
-  var texto = '🤖 Pedido para o Muse configurar meu GitHub [github-config:' + id + '] ' +
+  var texto = 'Pedido para o Muse configurar meu GitHub [github-config:' + id + '] ' +
     'Muse Principal, repasse para a conta separada Configurador do GitHub: configurar o GitHub ' +
     (convidado ? 'do convidado ' + ((guestSession && guestSession.nome) || '') + ', na conta GitHub dele' : 'do dono, na conta GitHub dele') +
     ' pelo navegador, igual já foi feito: entrar pelo fluxo seguro com a autorização da pessoa, ' +
@@ -6226,10 +6177,10 @@ function githubPedirConfiguracao(convidado){
       if (clientId) {
         githubPedidoSalvar(convidado, 'aguardando autorizacao', id);
         render();
-        toast('O Muse já configurou o aplicativo ✅ Agora é só autorizar');
+        toast('O Muse já configurou o aplicativo. Agora é só autorizar');
         githubEntrar(!!convidado, false);
       } else {
-        showModal('<h3>🤖 Pedido enviado</h3>' +
+        showModal('<h3>Pedido enviado</h3>' +
           '<p class="note">Seu pedido entrou na <b>Sala da Equipe</b> e o Muse Principal repassa para a conta <b>Configurador do GitHub</b>. ' +
           'Ela faz a configuração pelo navegador por você e só te chama para <b>autorizar o login</b> no fluxo seguro, sem senha no chat.</p>' +
           '<p class="note">O estado do pedido aparece aqui em <b>Projetos e GitHub</b>: pedido enviado, configurando, aguardando autorização e pronto.</p>' +
@@ -6252,7 +6203,7 @@ function githubPedirConfiguracao(convidado){
   S.messages.push({ id:C.uid(), from:'owner', text:texto, time:Date.now() });
   S.messages.push({ id:C.uid(), from:'agent', agentId:'muse-principal',
     agentName:'Muse Principal', role:'Gerente', time:Date.now(),
-    text:'Recebido ✅ Repassando para a conta separada Configurador do GitHub cuidar da configuração pelo navegador. ' +
+    text:'Recebido. Repassando para a conta separada Configurador do GitHub cuidar da configuração pelo navegador. ' +
       'Ela só te chama para autorizar o login no fluxo seguro, sem senha no chat. [github-config:' + id + ']' });
   save(); render(); syncNow(false);
   seguir();
@@ -6266,7 +6217,7 @@ function githubPedirConfiguracao(convidado){
 function githubEntrarAutomatico(convidado){
   var id = 'ghcfg-' + Date.now().toString(36);
   githubPedidoSalvar(!!convidado, 'configurando', id);
-  var texto = '🤖 GitHub de um clique [github-config:' + id + '] ' +
+  var texto = 'GitHub de um clique [github-config:' + id + '] ' +
     'Configurador do GitHub, acompanhe por tras: ' +
     (convidado ? 'convidado ' + ((guestSession && guestSession.nome) || '') : 'dono') +
     ' tocou em Entrar com GitHub e vai logar na pagina oficial com a conta dele. ' +
@@ -6282,7 +6233,7 @@ function githubEntrarAutomatico(convidado){
   githubEntrar(!!convidado, false, true);
 }
 function githubConfigurarAplicativo(aposLoginGoogle){
-  showModal('<h3>🤖 Configurador do GitHub</h3>' +
+  showModal('<h3>Configurador do GitHub</h3>' +
     '<p class="note"><b>Antes de qualquer código:</b> falta esta configuração única. Sem ela o GitHub não gera código nenhum, por isso não vou te mandar para a página que pede código. Assim que salvar aqui, eu gero o código e mostro grande nesta tela, com botão de copiar.</p>' +
     '<p class="note">Igual ao Lovable, o botão <b>Entrar com GitHub</b> usa um aplicativo registrado na <b>sua</b> conta do GitHub. ' +
     'Isso só você pode criar, logado na sua conta. É uma vez só:<br>' +
@@ -6305,7 +6256,7 @@ function githubSalvarClientId(){
   httpReq('POST', base + '/storage/v1/object/equipe/github-aplicativo.json',
     { 'apikey':chave, 'Authorization':'Bearer ' + chave, 'Content-Type':'application/json', 'x-upsert':'true' },
     JSON.stringify({ clientId:id, aplicativo:'Agentes Superior' }))
-    .then(function(){ toast('Aplicativo do GitHub guardado no seu Supabase ✅'); })
+    .then(function(){ toast('Aplicativo do GitHub guardado no seu Supabase'); })
     .catch(function(){ toast('Salvo neste aparelho; não consegui guardar no Supabase agora'); });
   closeModal(); githubEntrar(githubEntradaAtual.convidado, githubEntradaAtual.google);
 }
@@ -6313,7 +6264,7 @@ var githubDeviceTimer = null;
 var githubEntradaAtual = { convidado:false, google:false, codigo:'', endereco:'' };
 function githubCopiarCodigo(){
   if (!githubEntradaAtual.codigo) { toast('O código ainda está sendo gerado'); return; }
-  copyText(githubEntradaAtual.codigo, 'Código copiado ✅ Agora abra a página oficial e cole lá');
+  copyText(githubEntradaAtual.codigo, 'Código copiado. Agora abra a página oficial e cole lá');
 }
 function githubEntrar(convidado, google, automatico){
   /* v3.67: um clique so. Gera a autorizacao escondido, abre direto
@@ -6323,14 +6274,14 @@ function githubEntrar(convidado, google, automatico){
      Nada de copiar codigo, colar Client ID ou passo a passo. */
   if (githubDeviceTimer) clearTimeout(githubDeviceTimer);
   githubEntradaAtual = { convidado:!!convidado, google:!!google, codigo:'' };
-  showModal('<h3>🐙 Entrar com GitHub</h3>' +
+  showModal('<h3>Entrar com GitHub</h3>' +
     '<p class="note" style="font-size:16px">Abrindo a página oficial de login do GitHub...<br>' +
     'Entre com a sua conta lá. Eu termino o resto por trás, escondido.</p>');
   githubClientId().then(function(clientId){
     if (!clientId) {
       var pedSem = githubPedidoAtual(convidado);
       if (pedSem) githubPedidoSalvar(convidado, 'configurando', pedSem.id);
-      showModal('<h3>🤖 Muse configurando por trás</h3>' +
+      showModal('<h3>Muse configurando por trás</h3>' +
         '<p class="note" style="font-size:16px">O Configurador do GitHub está preparando a entrada para você. ' +
         'Assim que ficar pronto, toque de novo em <b>Entrar com GitHub</b>: abre o login oficial e eu termino escondido.</p>' +
         '<div class="rowbtns"><button class="btn-lime" style="flex:1;padding:12px" onclick="closeModal()">Entendi</button></div>');
@@ -6348,12 +6299,12 @@ function githubEntrar(convidado, google, automatico){
       githubEntradaAtual.endereco = endereco;
       var pedAtual = githubPedidoAtual(convidado);
       if (pedAtual) githubPedidoSalvar(convidado, 'aguardando autorizacao', pedAtual.id);
-      showModal('<h3>🐙 Entre com a sua conta</h3>' +
+      showModal('<h3>Entre com a sua conta</h3>' +
         '<p class="note" style="font-size:16px">Abri a <b>página oficial de login do GitHub</b> no navegador do celular, ' +
         'onde aparecem <b>Continue with Google</b>, <b>Continue with Apple</b> e e-mail.<br><br>' +
         'Entre com a sua conta e toque em <b>autorizar</b>. Depois volte para cá: ' +
         '<b>eu termino todo o resto por trás, escondido</b>, e mostro conectado.</p>' +
-        '<p class="note" id="gh_espera">⏳ Esperando você entrar e autorizar no GitHub...</p>' +
+        '<p class="note" id="gh_espera">Esperando você entrar e autorizar no GitHub...</p>' +
         '<div class="actions"><button class="btn" style="flex:1;padding:13px" onclick="openLink(githubEntradaAtual.endereco)">Abrir login oficial de novo</button></div>' +
         '<div class="rowbtns"><button class="btn-ghost" style="flex:1" onclick="githubCancelarEntrada()">Cancelar</button></div>');
       openLink(endereco);
@@ -6379,7 +6330,7 @@ function githubEntrar(convidado, google, automatico){
               githubEntradaAtual.codigo = '';
               var pedPronto = githubPedidoAtual(convidado);
               if (pedPronto) githubPedidoSalvar(convidado, 'pronto', pedPronto.id);
-              closeModal(); render(); toast('GitHub conectado: @' + u.login + ' ✅');
+              closeModal(); render(); toast('GitHub conectado: @' + u.login);
             }).catch(function(e){ toast('Não conectou: ' + e.message); });
             return;
           }
@@ -6392,7 +6343,7 @@ function githubEntrar(convidado, google, automatico){
       githubDeviceTimer = setTimeout(tentar, espera);
     });
   }).catch(function(e){
-    showModal('<h3>🐙 Entrar com GitHub</h3><p class="note">Não consegui abrir a entrada agora: ' + esc(e.message) +
+    showModal('<h3>Entrar com GitHub</h3><p class="note">Não consegui abrir a entrada agora: ' + esc(e.message) +
       '<br><br>Toque em Tentar de novo que eu preparo escondido e abro o login oficial para você.</p>' +
       '<div class="actions"><button class="btn-lime" style="flex:1;padding:13px" onclick="githubEntrarAutomatico(' + (convidado?'true':'false') + ')">Tentar de novo</button></div>' +
       '<div class="rowbtns"><button class="btn-ghost" style="flex:1" onclick="closeModal()">Fechar</button></div>');
@@ -6404,7 +6355,7 @@ function githubCancelarEntrada(){
 }
 
 function githubConectarModal(){
-  showModal('<h3>🐙 Conectar GitHub</h3>' +
+  showModal('<h3>Conectar GitHub</h3>' +
     '<p class="note">1) Toque em <b>Abrir página oficial do GitHub</b> e entre na sua conta lá (o aplicativo não vê sua senha).<br>' +
     '2) Na página que abrir, confirme a criação do código de acesso chamado <b>Agentes Superior</b> (permissão só de repositórios).<br>' +
     '3) Copie o código que o GitHub mostrar e cole aqui embaixo.</p>' +
@@ -6443,7 +6394,7 @@ function githubCriarPedido(repo, privado, mensagem, origem){
     estado:'aguardando', criado:Date.now(), origem:origem || 'conversa' };
   S.messages.push({ id:C.uid(), from:'agent', agentId:'muse-principal',
     agentName:'Muse Principal', role:'Gerente', time:Date.now(),
-    text:'Preparei o envio para o seu GitHub 🐙 Repositório ' + S.settings.githubPending.repo +
+    text:'Preparei o envio para o seu GitHub. Repositório ' + S.settings.githubPending.repo +
       ' (' + (privado ? 'privado' : 'público') + ') na conta @' + (g.login || '?') +
       ', com README, projeto, tarefas, mural e resumo da conversa da equipe. ' +
       'Mensagem do envio: “' + S.settings.githubPending.mensagem + '”. Nada foi enviado ainda. [github:' + id + '] APROVAR?' });
@@ -6457,7 +6408,7 @@ function githubPedidoDaConversa(mission){
   if (!g.login || !g.token) {
     S.messages.push({ id:C.uid(), from:'agent', agentId:'muse-principal',
       agentName:'Muse Principal', role:'Gerente', time:Date.now(),
-      text:'Para eu enviar, primeiro conecte sua conta em Ajustes → 🐙 Projetos e GitHub → Conectar GitHub. O login é na página oficial do GitHub e o aplicativo não pede sua senha. Depois peça de novo aqui que eu preparo e peço sua aprovação nos botões.' });
+      text:'Para eu enviar, primeiro conecte sua conta em Ajustes → Projetos e GitHub → Conectar GitHub. O login é na página oficial do GitHub e o aplicativo não pede sua senha. Depois peça de novo aqui que eu preparo e peço sua aprovação nos botões.' });
     save(); render(); syncNow(false); return true;
   }
   var mRepo = /(?:reposit[oó]rio|repo|projeto)\s+(?:chamado\s+|nome\s+)?([a-zA-Z0-9._-]{2,90})/.exec(mission);
@@ -6469,7 +6420,7 @@ function githubPedidoDaConversa(mission){
 function githubEnviarModal(){
   var g = S.settings.github || {};
   if (!g.login) { githubConectarModal(); return; }
-  showModal('<h3>🐙 Enviar projeto ao GitHub</h3>' +
+  showModal('<h3>Enviar projeto ao GitHub</h3>' +
     '<p class="note">Conta @'+esc(g.login)+'. A equipe prepara os arquivos e o Gerente pede sua aprovação na conversa antes de enviar de verdade.</p>' +
     '<label>Nome do repositório (novo ou existente)</label><input id="gh_repo" value="projeto-da-equipe">' +
     '<label>Quem pode ver</label><select id="gh_priv"><option value="1" selected>Privado (só você)</option><option value="0">Público (todo mundo)</option></select>' +
@@ -6529,7 +6480,7 @@ function decidirGithub(id, aprovado){
   if (!aprovado) {
     pend.estado = 'recusado'; save();
     S.messages.push({ id:C.uid(), from:'owner', time:Date.now(),
-      text:'❌ Recusado o envio ao GitHub (pedido ' + id + '). Não envie.' });
+      text:'Recusado o envio ao GitHub (pedido ' + id + '). Não envie.' });
     save(); render(); syncNow(false); return;
   }
   var g = S.settings.github || {};
@@ -6552,16 +6503,16 @@ function decidirGithub(id, aprovado){
       pend.estado = 'enviado'; pend.link = repo.html_url; save();
       S.messages.push({ id:C.uid(), from:'agent', agentId:'muse-principal',
         agentName:'Muse Principal', role:'Gerente', time:Date.now(),
-        text:'✅ Projeto enviado ao seu GitHub 🐙 Repositório ' + pend.repo + ' (' +
+        text:'Projeto enviado ao seu GitHub. Repositório ' + pend.repo + ' (' +
           (pend.privado ? 'privado' : 'público') + '): ' + repo.html_url });
       save(); render(); syncNow(false);
-      toast('Projeto enviado ao GitHub ✅');
+      toast('Projeto enviado ao GitHub');
     })
     .catch(function(e){
       pend.estado = 'aguardando'; save();
       S.messages.push({ id:C.uid(), from:'agent', agentId:'muse-principal',
         agentName:'Muse Principal', role:'Gerente', time:Date.now(),
-        text:'Não consegui enviar ao GitHub agora: ' + e.message + '. Nada foi apagado; confira a conta em Ajustes → 🐙 Projetos e GitHub e aprove de novo quando quiser.' });
+        text:'Não consegui enviar ao GitHub agora: ' + e.message + '. Nada foi apagado; confira a conta em Ajustes → Projetos e GitHub e aprove de novo quando quiser.' });
       save(); render(); syncNow(false);
     });
 }
@@ -6572,17 +6523,17 @@ function guestGithubHtml(){
   var g = guestSessionGuest();
   if (!C.guestCan(g, 'github')) return '';
   var gh = guestGithub();
-  var h = '<div class="sec"><h2>🐙 Meu GitHub</h2><span>' + (gh ? '@'+esc(gh.login) : 'não conectado') + '</span></div>';
+  var h = '<div class="sec"><h2>Meu GitHub</h2><span>' + (gh ? '@'+esc(gh.login) : 'não conectado') + '</span></div>';
   h += '<p class="note">Você pode conectar <b>o seu</b> GitHub e enviar projeto para a sua conta. ' +
     'Nunca é o GitHub do dono. O login é na página oficial do GitHub, sem senha aqui.</p>';
   h += githubPedidoHtml(githubPedidoAtual(true));
-  if (gh) h += '<div class="actions"><button class="btn" onclick="guestGithubEnviar()">🐙 Enviar projeto ao meu GitHub</button>' +
+  if (gh) h += '<div class="actions"><button class="btn" onclick="guestGithubEnviar()">Enviar projeto ao meu GitHub</button>' +
     '<button class="btn" onclick="localStorage.removeItem(\'agentes-superior-github-convidado\');render()">Desconectar</button></div>';
-  else h += '<div class="actions"><button class="btn-lime" style="flex:1;padding:16px;font-size:17px" onclick="githubEntrarAutomatico(true)">🐙 Entrar com GitHub</button></div>';
+  else h += '<div class="actions"><button class="btn-lime" style="flex:1" onclick="githubEntrarAutomatico(true)">Entrar com GitHub</button></div>';
   return h;
 }
 function guestGithubConectarModal(){
-  showModal('<h3>🐙 Conectar meu GitHub</h3>' +
+  showModal('<h3>Conectar meu GitHub</h3>' +
     '<p class="note">Entre na página oficial do GitHub, gere o código de acesso chamado <b>Agentes Superior</b> e cole aqui. Ele fica só neste aparelho.</p>' +
     '<div class="actions"><button class="btn" onclick="openLink(\'https://github.com/settings/tokens/new?scopes=repo&description=Agentes%20Superior\')">Abrir página oficial do GitHub</button></div>' +
     '<label>Código de acesso gerado no GitHub</label><input type="password" id="gh_token" placeholder="cole o código aqui" autocomplete="off">' +
@@ -6614,7 +6565,7 @@ function guestGithubEnviar(){
       });
       return fila.then(function(){ return r; });
     })
-    .then(function(r){ toast('Projeto enviado: ' + r.html_url); alert('✅ Projeto enviado ao seu GitHub:\n' + r.html_url); })
+    .then(function(r){ toast('Projeto enviado: ' + r.html_url); alert('Projeto enviado ao seu GitHub:\n' + r.html_url); })
     .catch(function(e){ toast('Não consegui enviar: ' + e.message); });
 }
 
@@ -6642,12 +6593,12 @@ function testarProvedor(provedor){
   if (provedor === 'compativel') {
     var v = C.validarUrlCompativel(S.settings.urls.compativel);
     if (!v.ok) {
-      S.settings.testeProvedor[provedor] = '⚠️ Endereço inválido: ' + v.erro;
+      S.settings.testeProvedor[provedor] = 'Endereço inválido: ' + v.erro;
       save(); render(); return;
     }
     if (!S.settings.models.compativel) {
       S.settings.testeProvedor[provedor] =
-        '⚠️ Cole também o nome do modelo do serviço compatível.';
+        'Cole também o nome do modelo do serviço compatível.';
       save(); render(); return;
     }
   }
@@ -6658,16 +6609,16 @@ function testarProvedor(provedor){
     provedor:provedor, modelo:'', raciocinio:'padrao', mission:'' };
   callApi(agenteTeste, 'teste', 'Responda só: pronto', { semContexto:true })
   .then(function(){
-    S.settings.testeProvedor[provedor] = '✅ Chave do ' + nome +
+    S.settings.testeProvedor[provedor] = 'Chave do ' + nome +
       ' certa: o serviço respondeu ao teste (modelo ' +
       (S.settings.models[provedor] || DEFAULT_MODELS[provedor]) +
       '). Agentes desse provedor respondem sozinhos na conversa e no mensageiro.';
-    save(); render(); toast('✅ Chave do ' + nome + ' certa');
+    save(); render(); toast('Chave do ' + nome + ' certa');
   }).catch(function(e){
-    S.settings.testeProvedor[provedor] = '⚠️ Teste do ' + nome +
+    S.settings.testeProvedor[provedor] = 'Teste do ' + nome +
       ' não passou: ' + e.message +
       ' Enquanto isso, o texto pronto continua funcionando.';
-    save(); render(); toast('⚠️ ' + e.message);
+    save(); render(); toast(e.message);
   });
 }
 /* Conta do Hotel Aurora em outro aparelho (v3.97): o aplicativo pede
@@ -6710,32 +6661,32 @@ function hotelRecuperacao(acao){
 function receberRespostaRecuperacao(d){
   hotelRecPendente = null;
   if (!d.ok) {
-    showModal('<h3>🏨 Hotel Aurora</h3><p class="note">⚠️ ' +
+    showModal('<h3>Hotel Aurora</h3><p class="note">' +
       esc(d.erro || 'Não deu certo agora.') + '</p>' +
       '<div class="rowbtns"><button class="btn-lime" style="flex:1" onclick="closeModal()">Entendi</button></div>');
     return;
   }
   if (d.acao === 'gerar' && d.codigo) {
-    showModal('<h3>🔑 Seu código de recuperação</h3>' +
+    showModal('<h3>Seu código de recuperação</h3>' +
       '<p class="note">Guarde agora: ele aparece <b>uma vez só</b> e o ' +
       'servidor guarda só o resumo dele. Com ele você restaura sua conta ' +
       'do Hotel Aurora em outro aparelho. Gerar outro código cancela este.</p>' +
       '<div style="font-size:24px;font-weight:900;text-align:center;letter-spacing:1px;padding:16px;background:rgba(166,247,80,.12);border-radius:16px">' +
       esc(d.codigo) + '</div>' +
       '<div class="rowbtns"><button class="btn-lime" style="flex:1" onclick="copyText(\'' +
-      esc(d.codigo) + '\',\'Código copiado — guarde num lugar seguro\')">📋 Copiar código</button></div>' +
+      esc(d.codigo) + '\',\'Código copiado — guarde num lugar seguro\')">Copiar código</button></div>' +
       '<div class="rowbtns"><button class="btn-ghost" style="flex:1" onclick="closeModal()">Já guardei</button></div>');
     return;
   }
   if (d.acao === 'restaurar') {
-    showModal('<h3>♻️ Conta restaurada!</h3><p class="note">Sua conta do ' +
+    showModal('<h3>Conta restaurada!</h3><p class="note">Sua conta do ' +
       'Hotel Aurora voltou neste aparelho e o joguinho foi recarregado. ' +
       'O código usado foi consumido: gere um código novo em Ajustes → ' +
       'Hotel Aurora para guardar.</p>' +
-      '<div class="rowbtns"><button class="btn-lime" style="flex:1" onclick="closeModal();go(\'escritorio\')">🏨 Abrir o Hotel Aurora</button></div>');
+      '<div class="rowbtns"><button class="btn-lime" style="flex:1" onclick="closeModal();go(\'escritorio\')">Abrir o Hotel Aurora</button></div>');
     return;
   }
-  toast(d.texto || 'Pronto ✅');
+  toast(d.texto || 'Pronto');
 }
 function saveKeys(){
   Object.keys(C.PROVEDORES_API).forEach(lerCamposProvedor);
@@ -6851,7 +6802,7 @@ if (previewMode) {
       {id:'g2',from:'agent',agentId:S.agents[0].id,agentName:'Muse Principal',role:'Gerente',
        text:'Recebido, Maria. Vou organizar o pedido com a equipe.',time:now-180000},
       {id:'g3',from:'system',agentId:'sistema',agentName:'Alerta ao dono',role:'Segurança',
-       text:'⚠️ Tentativa barrada do convidado João: pediu senha, código ou credencial. Nada foi entregue e os funcionários não responderam.',time:now-120000},
+       text:'Tentativa barrada do convidado João: pediu senha, código ou credencial. Nada foi entregue e os funcionários não responderam.',time:now-120000},
       {id:'g4',from:'agent',agentId:S.agents[0].id,agentName:'Muse Principal',role:'Gerente',
        text:'João, sua permissão foi revogada, quando o dono liberar você poderá continuar.',time:now-60000},
       {id:'g5',from:'agent',agentId:S.agents[1].id,agentName:'Programador',role:'Programador',
@@ -6868,7 +6819,7 @@ if (previewMode) {
     S.messages.push(
       {id:'gem1',from:'agent',agentId:'muse-principal',agentName:'Muse Principal',role:'Gerente',
        text:'Gemini, pesquise opções e responda ao Gerente de forma objetiva: sim ou não, o porquê e o que falta.',time:now-120000},
-      {id:'gem2',from:'system',text:'✦ Ponte do Gemini: chamado levado para o Gemini, Pesquisador e apoio. [ponte-gemini:gem1]',time:now-90000},
+      {id:'gem2',from:'system',text:'Ponte do Gemini: chamado levado para o Gemini, Pesquisador e apoio. [ponte-gemini:gem1]',time:now-90000},
       {id:'gem3',from:'agent',agentId:C.GEMINI_BRIDGE.id,agentName:'Gemini',role:C.GEMINI_BRIDGE.role,
        text:'Sim. Pesquisei e a melhor opção é a primeira: resolve com menos risco. O que falta é o Gerente aprovar a próxima etapa.',time:now-30000});
     S.presence[C.GEMINI_BRIDGE.id] = { agente_id:C.GEMINI_BRIDGE.id, status:'ativo', atividade:'livre', visto_em:new Date(now-10000).toISOString() };
@@ -6893,6 +6844,7 @@ if (previewMode) {
     var etapaPrevia = new URLSearchParams(location.search).get('etapa');
     // Antes: o "Oi" aparece na aba Muse (foi assim que ele voltou);
     // depois/reabrir: aba Gemini com um Gemini so.
+    todasPlataformas = false;
     S.platform = (etapaPrevia === 'depois' || etapaPrevia === 'reabrir')
       ? 'gemini' : 'muse';
     if (etapaPrevia === 'depois' || etapaPrevia === 'reabrir') {
@@ -6937,11 +6889,11 @@ if (previewMode) {
       comando:C.flowComando('Flow, faça um vídeo do Thor entrando no cinema da equipe.'), criado:now } };
     S.messages = [
       {id:'flow1',from:'owner',text:'Gerente gera uma imagem pelo Flow do batman de sunga',time:now-240000},
-      {id:'flow1s',from:'system',text:'🤖 Muse Principal · Gerente e executor do Flow: missão de imagem recebida aqui no chat do aplicativo. Sessão do Flow conectada: ele gera e traz o resultado aqui, onde a ordem foi dada.',time:now-210000},
+      {id:'flow1s',from:'system',text:'Muse Principal · Gerente e executor do Flow: missão de imagem recebida aqui no chat do aplicativo. Sessão do Flow conectada: ele gera e traz o resultado aqui, onde a ordem foi dada.',time:now-210000},
       {id:'flow1r',from:'agent',agentId:'muse-principal',agentName:'Muse Principal',role:C.FLOW_BRIDGE.role,
        text:C.flowResultadoTexto('imagem','Gerente gera uma imagem pelo Flow do batman de sunga','Batman-de-sunga.jpg','https://xrnasaatjalabztqsgpx.supabase.co/storage/v1/object/public/equipe/1798491850246-Batman-de-sunga.jpg','sala'),time:now-150000},
       {id:'flow2',from:'owner',text:'Flow, faça um vídeo do Thor entrando no cinema da equipe.',time:now-90000},
-      {id:'flow2s',from:'system',text:'🤖 Muse Principal · Gerente e executor do Flow: missão de vídeo recebida. Sessão do Flow conectada, Muse gerando no Flow oficial. [ponte-flow:flow2]',time:now-60000}];
+      {id:'flow2s',from:'system',text:'Muse Principal · Gerente e executor do Flow: missão de vídeo recebida. Sessão do Flow conectada, Muse gerando no Flow oficial. [ponte-flow:flow2]',time:now-60000}];
     S.board.push({ id:'flow-mural', agentId:'muse-principal', agentName:'Muse Principal',
       title:'Muse Principal · imagem pronta no Flow — Batman de sunga', text:'Missão dada aqui na Sala da Equipe: batman de sunga. Resultado entregue aqui.',
       link:'https://xrnasaatjalabztqsgpx.supabase.co/storage/v1/object/public/equipe/1798491850246-Batman-de-sunga.jpg', time:now-150000 });
@@ -6975,11 +6927,11 @@ if (previewMode) {
       comando:C.canvaComando('Canva, faça um post da equipe no cinema para o Instagram.'), criado:now } };
     S.messages = [
       {id:'canva1',from:'owner',text:'Canva, faça um cartaz do cinema da equipe com os funcionários na porta.',time:now-240000},
-      {id:'canva1s',from:'system',text:'🎨 Muse Principal · Gerente e executor do Canva: missão de cartaz recebida aqui no chat do aplicativo. Você só loga no Canva oficial e ele termina escondido com modelo.',time:now-210000},
+      {id:'canva1s',from:'system',text:'Muse Principal · Gerente e executor do Canva: missão de cartaz recebida aqui no chat do aplicativo. Você só loga no Canva oficial e ele termina escondido com modelo.',time:now-210000},
       {id:'canva1r',from:'agent',agentId:'muse-principal',agentName:'Muse Principal',role:C.CANVA_BRIDGE.role,
        text:C.canvaResultadoTexto('cartaz','Canva, faça um cartaz do cinema da equipe com os funcionários na porta.','Cartaz-cinema-equipe.jpg','https://xrnasaatjalabztqsgpx.supabase.co/storage/v1/object/public/equipe/1798491850246-Batman-de-sunga.jpg','sala'),time:now-150000},
       {id:'canva2',from:'owner',text:'Canva, faça um post da equipe no cinema para o Instagram.',time:now-90000},
-      {id:'canva2s',from:'system',text:'🎨 Muse Principal · Gerente e executor do Canva: missão de post recebida. Aguardando você logar no Canva oficial — só logar, o Muse termina escondido. [ponte-canva:canva2]',time:now-60000}];
+      {id:'canva2s',from:'system',text:'Muse Principal · Gerente e executor do Canva: missão de post recebida. Aguardando você logar no Canva oficial — só logar, o Muse termina escondido. [ponte-canva:canva2]',time:now-60000}];
     S.board.push({ id:'canva-mural', agentId:'muse-principal', agentName:'Muse Principal',
       title:'Muse Principal · cartaz pronto no Canva', text:'Missão dada aqui na Sala da Equipe: cartaz do cinema da equipe. Resultado entregue aqui.',
       link:'https://xrnasaatjalabztqsgpx.supabase.co/storage/v1/object/public/equipe/1798491850246-Batman-de-sunga.jpg', time:now-150000 });
@@ -6997,7 +6949,7 @@ if (previewMode) {
     S.messages.push(
       {id:'gh1',from:'owner',text:'Equipe, enviem o projeto para meu GitHub, repositório meu-projeto, privado.',time:now-120000},
       {id:'gh2',from:'agent',agentId:S.agents[0].id,agentName:'Muse Principal',role:'Gerente',
-       text:'Preparei o envio para o seu GitHub 🐙 Repositório meu-projeto (privado), com README, projeto, tarefas e mural da equipe. Nada foi enviado ainda. [github:gh-previa] APROVAR?',time:now-60000});
+       text:'Preparei o envio para o seu GitHub. Repositório meu-projeto (privado), com README, projeto, tarefas e mural da equipe. Nada foi enviado ainda. [github:gh-previa] APROVAR?',time:now-60000});
     screen = 'chat';
   }
   if (previewMode === 'ajustes') {
@@ -7013,15 +6965,13 @@ if (previewMode) {
 }
 if (previewMode) {
   var telaPrevia = new URLSearchParams(location.search).get('tela');
-  if (telaPrevia) screen = telaPrevia;
+  if (telaPrevia) screen = telaPrevia === 'grade' ? 'contas' : telaPrevia;
 }
 save(); render();
 // v3.98: fila que ficou esperando antes de fechar o aplicativo
 // continua ao abrir (so agente com chave e fila nao pausada).
 if (!previewMode) setTimeout(function(){
-  S.agents.forEach(function(a){
-    if (a.fila && a.fila.length && apiFor(a)) processarFilaAgente(a);
-  });
+  despachar();
 }, 1200);
 // v3.87: pre-carrega o joguinho escondido, com o aplicativo ja aberto
 // e ocioso, para o clique em Escritorio abrir direto no jogo.
@@ -7048,7 +6998,7 @@ if (previewMode === 'flow' || previewMode === 'canva') setTimeout(function(){
       document.getElementById('vizMais').click();
       document.getElementById('vizMenos').click();
     }
-    if (etapaViz === 'download') toast('✅ Download pronto: Batman-de-sunga.jpg (prévia simulada)');
+    if (etapaViz === 'download') toast('Download pronto: Batman-de-sunga.jpg (prévia simulada)');
   }
   if (screen === 'ajustes') {
     document.querySelectorAll('.ajuste-cat').forEach(function(el){

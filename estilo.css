@@ -1,0 +1,199 @@
+/* Mesmas cores e formas do programa (app-nativo/Tema.xaml) e do hotel (hotel/estilo.css). */
+:root{--fundo:#0e2a33;--chapa:#e9e6dc;--chapa2:#d4cfc0;--claro:#f7f6f1;--linha:#14232a;--barra:#22343c;--titulo:#2f6f8f;
+--verde:#b4e48b;--azul:#9ad4ff;--amarelo:#ffefac;--foco:#f0b429;--texto:#1b2a30;--fraco:#56666c;--perigo:#a11b1b;
+--rodape:0px}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0;background:var(--fundo);color:var(--texto);font:14px/1.5 Ubuntu,"Trebuchet MS",Verdana,sans-serif}
+body{min-height:100vh;padding-bottom:calc(var(--rodape) + 24px)}
+h1,h2,h3,p{margin:0}
+:focus-visible{outline:3px solid var(--foco);outline-offset:1px}
+.hidden,[hidden]{display:none!important}
+.px{image-rendering:pixelated}
+.ic{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;vertical-align:-3px}
+
+/* botões: borda grossa embaixo, como no programa */
+button{font:inherit;color:inherit;cursor:pointer}
+.btn,.btn-lime,.btn-ghost,.chip,.msgbtns button,.agent .open{background:var(--chapa);color:var(--texto);border:2px solid var(--linha);
+border-bottom-width:4px;border-radius:6px;padding:7px 12px;font-weight:700;text-align:center}
+.btn:hover,.btn-ghost:hover,button.chip:hover,.msgbtns button:hover{background:#fff}
+.btn-lime,.agent .open{background:var(--verde)}.btn-lime:hover,.agent .open:hover{background:#caf0a8}
+.btn-azul{background:var(--azul)}
+:is(.btn,.btn-lime,.btn-ghost,button.chip,.msgbtns button,.open):active{border-bottom-width:2px;border-top-width:4px}
+button:disabled{opacity:.5;cursor:default}
+.icone{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto!important}
+.perigo{color:var(--perigo)}
+.actions{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.actions .btn,.actions .btn-lime,.actions .btn-ghost{flex:0 1 auto}
+
+input,select,textarea{font:inherit;color:var(--texto);background:#fff;border:2px solid var(--linha);border-radius:5px;padding:8px 9px;width:100%;min-width:0}
+input:is([type=checkbox],[type=radio]){width:auto;accent-color:var(--titulo)}
+textarea{resize:vertical}
+label{display:block;margin:12px 0 4px;font-size:12px;font-weight:700}
+label :is(input,select,textarea){font-weight:400;margin-top:4px}
+
+/* topo do site */
+.site{background:#2f7f86 linear-gradient(#5fb3c4,#2f7f86);border-bottom:2px solid var(--linha)}
+.site>div{display:flex;align-items:center;gap:12px;max-width:980px;height:104px;margin:0 auto;padding:0 14px}
+.site h1{line-height:0}
+.turma{align-self:end;margin-left:auto;width:320px;height:90px;background:url(habbo/equipe.png) bottom/320px 110px no-repeat;image-rendering:pixelated}
+#entrarHotel{font-size:16px;padding:10px 18px}
+nav.menu{display:flex;justify-content:center;gap:4px;background:var(--barra);border-bottom:2px solid var(--linha);padding:0 10px;margin-bottom:18px}
+nav.menu button{position:relative;display:flex;align-items:center;gap:9px;height:50px;padding:0 16px;background:none;border:0;color:#fff;font-size:15px;font-weight:700}
+nav.menu button:hover{background:#ffffff1a}
+nav.menu button.on{background:var(--chapa);color:var(--texto)}
+nav.menu .badge{background:#c0281c;color:#fff;border-radius:3px;font-size:11px;line-height:17px;padding:0 5px}
+
+/* conteúdo */
+.wrap{display:block;max-width:980px;margin:0 auto;padding:14px;background:var(--chapa);border:2px solid var(--linha);border-radius:8px}
+.titulo{font-size:20px}
+.abas{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;margin:-14px -14px 14px;padding:8px 12px 0;background:var(--titulo);border-bottom:2px solid var(--linha);border-radius:6px 6px 0 0}
+.abas button{background:#b9d3d5;border:2px solid var(--linha);border-bottom:0;border-radius:6px 6px 0 0;padding:6px 14px;font-weight:700;white-space:nowrap}
+.abas button:hover{background:#fff}
+.abas button[aria-current]{background:var(--chapa)}
+.sec{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:2px 10px;margin:14px 0 8px}
+.sec h2{font-size:15px}
+.sec span{color:var(--fraco);font-size:12px}
+.note{color:var(--fraco);font-size:12px;margin:8px 0;overflow-wrap:anywhere}
+.note b{color:var(--texto)}
+.aviso{background:var(--amarelo);color:var(--texto);border:2px solid var(--linha);border-radius:6px;padding:7px 10px}
+.ajuda{margin:8px 0;color:var(--fraco);font-size:12px}
+.ajuda summary{cursor:pointer;font-weight:700;width:max-content}
+
+.card,.task,.agent,.stat{background:var(--claro);border:2px solid var(--linha);border-radius:6px;padding:11px 12px;margin-bottom:10px;min-width:0}
+.task p,.card p{margin:6px 0}
+.task .row,.agent .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.task .row{margin-top:8px}
+.chip{font-size:11px;padding:3px 8px}
+span.chip{display:inline-block;border-width:1px;background:var(--chapa);font-weight:400}
+.chip.on,span.chip.on{background:var(--verde)}
+
+/* contas */
+.fichas{display:flex;flex-wrap:wrap;gap:4px 18px;margin:12px 0}
+.fichas button{background:none;border:0;border-bottom:3px solid transparent;padding:2px 0;font-weight:700;color:var(--fraco)}
+.fichas button:hover{color:var(--texto)}.fichas button[aria-pressed=true]{color:var(--texto);border-color:var(--foco)}
+.grid2{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px;align-items:start}
+.agent{display:flex;flex-direction:column;gap:8px;margin:0}
+.agent>.row:first-child{flex-wrap:nowrap}
+.agent .row>.btn,.agent .row>.open{flex:1}
+.agent .nm{font-weight:700;overflow-wrap:anywhere}
+.agent .nm{font-size:15px}
+.meta{color:var(--fraco);font-size:11px;overflow-wrap:anywhere}
+.avatar{width:42px;height:42px;flex:0 0 42px;border:2px solid var(--linha);border-radius:6px;background:url(habbo/equipe.png) calc(var(--n)*-64px - 12px) -16px no-repeat;image-rendering:pixelated}
+.dots{margin-left:auto;background:none;border:0;border-radius:5px;padding:6px}.dots:hover{background:#fff}
+.bar{height:8px;border:1px solid var(--linha);border-radius:4px;background:#fff;overflow:hidden}
+.bar i{display:block;height:100%;background:#7fbf4d}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.stat{text-align:center;margin:0}.stat b{display:block;font-size:18px}.stat span{color:var(--fraco);font-size:11px}
+
+body.jogo-tela-cheia :is(.site,nav.menu){display:none}
+body.jogo-tela-cheia{padding:0;overflow:hidden;background:#000}
+body.jogo-tela-cheia .wrap{max-width:none;padding:0;border:0}
+#hotelTelaCheia,#hotelFrame{-webkit-user-select:none;user-select:none;outline:none}
+#hotelVoltar{position:fixed;top:calc(8px + env(safe-area-inset-top));left:50%;translate:-50%;z-index:81;padding:3px 10px;font-size:11px}
+
+/* conversa */
+.chatfixo{position:sticky;top:0;z-index:40;background:var(--chapa);padding:2px 0 8px;border-bottom:2px solid var(--chapa2)}
+.chathead{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.chathead>div:nth-child(2){flex:1;min-width:150px}
+.chathead span{color:var(--fraco);font-size:12px}
+.stack{display:flex}
+.stack .avatar{margin-left:-12px}.stack .avatar:first-child{margin-left:0}
+.buscachat{margin-top:8px}
+.resultadosbusca{max-height:38vh;overflow:auto}
+.resultadobusca{display:block;width:100%;text-align:left;background:var(--claro);border:2px solid var(--linha);border-radius:6px;padding:7px 10px;margin-top:6px}
+.resultadobusca span{display:block;color:var(--fraco);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.telas{display:flex;gap:10px;overflow-x:auto;padding:10px 0}
+.telas>div{position:relative;flex:0 0 170px}
+.telas img{display:block;width:170px;height:110px;object-fit:cover;background:var(--barra);border:2px solid var(--linha);border-radius:6px;cursor:zoom-in}
+.telas span{position:absolute;top:6px;left:6px;background:#666;color:#fff;font-size:10px;padding:1px 6px;border-radius:4px}
+.msg{display:flex;gap:10px;margin:12px 0;align-items:flex-start}
+.msg .who{display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+.msg time{color:var(--fraco);font-size:11px}
+.tag{font-size:10px;font-weight:700;border:1px solid var(--linha);border-radius:4px;padding:0 6px;background:#efe5ff}
+.tag.mgr{background:var(--amarelo)}.tag.owner{background:var(--verde)}
+.bubble{background:#fff;border:2px solid var(--linha);border-radius:8px;padding:8px 11px;margin-top:4px;white-space:pre-wrap;overflow-wrap:anywhere}
+.msg.owner .bubble{background:#e4f6d4}
+.msg.system .bubble{background:none;border:1px dashed var(--fraco);color:var(--fraco);font-size:12px}
+.msg.achada .bubble{outline:3px solid var(--foco)}
+.msg .bubble.estado{color:var(--fraco);font-size:12px;padding:5px 11px}
+.midia{max-width:100%;border-radius:6px;border:2px solid var(--linha);margin-top:8px}
+img.midia{cursor:zoom-in}
+.msgbtns{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px}
+.msgbtns button{padding:3px 9px;font-size:11px}
+.seenby{color:var(--fraco);font-size:11px;margin-top:4px}
+.pontos i{font-style:normal;font-weight:700;opacity:.15;animation:ponto 1.2s infinite}
+.pontos i:nth-child(2){animation-delay:.2s}.pontos i:nth-child(3){animation-delay:.4s}
+@keyframes ponto{0%,55%,100%{opacity:.15}25%{opacity:1}}
+@media(prefers-reduced-motion:reduce){.pontos i{animation:none;opacity:1}}
+.composer{position:sticky;bottom:var(--rodape);z-index:39;display:flex;gap:6px;align-items:stretch;margin:12px -14px -14px;padding:9px 14px;
+background:var(--barra);border-top:2px solid var(--linha);border-radius:0 0 5px 5px}
+.composer .send{flex:0 0 42px;display:flex;align-items:center;justify-content:center;margin:0;cursor:pointer;background:var(--chapa);border:2px solid var(--linha);border-radius:6px}
+.composer .send:hover{background:#fff}.composer button.send{background:var(--verde)}
+
+/* tarefas: quatro colunas; no celular, uma por vez deslizando de lado */
+.ferramentas{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+.ferramentas input{flex:1 1 180px;width:auto}.ferramentas select{flex:0 1 190px;width:auto}
+.kanban{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;align-items:start}
+.kanban-col{background:#efede6;border:2px solid var(--linha);border-radius:6px;overflow:hidden;min-height:150px}
+.kanban-col h3{display:flex;justify-content:space-between;font-size:12px;padding:6px 9px;background:#dde6ea;border-bottom:2px solid var(--linha)}
+.kanban-col:nth-child(2) h3{background:#d4ebff}.kanban-col:nth-child(3) h3{background:#fff0bf}.kanban-col:nth-child(4) h3{background:#d8f2c2}
+.kanban-card{background:#fff;border:2px solid var(--linha);border-radius:6px;padding:8px 9px;margin:7px;cursor:grab}
+.kanban-card b{overflow-wrap:anywhere}
+.kanban-card p{color:var(--fraco);font-size:11px;margin:4px 0}
+.kanban-card .row{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+.kanban-vazia{color:var(--fraco);font-size:12px;text-align:center;padding:16px 0}
+
+/* ajustes */
+.ajustes-busca{display:flex;align-items:center;gap:8px;margin:10px 0}
+.ajuste-cat{background:var(--claro);border:2px solid var(--linha);border-radius:6px;margin-bottom:8px}
+.ajuste-cat>summary{list-style:none;display:flex;align-items:center;gap:11px;padding:10px 12px;cursor:pointer}
+.ajuste-cat>summary::-webkit-details-marker{display:none}
+.ajuste-cat>summary:hover{background:#fff;border-radius:4px}
+.ajuste-titulo{flex:1;font-size:15px}
+.ajuste-cat>summary>.px{width:44px;height:34px;object-fit:none}
+.ajuste-cat>summary>.ic:last-child{transition:rotate .15s}.ajuste-cat[open]>summary>.ic:last-child{rotate:180deg}
+.ajuste-corpo{padding:2px 12px 12px;border-top:2px solid var(--chapa2)}
+
+/* janelas por cima */
+.modal{position:fixed;inset:0;background:#0009;z-index:100;display:flex;align-items:center;justify-content:center;padding:12px}
+.sheet{background:var(--chapa);border:2px solid var(--linha);border-radius:8px;box-shadow:0 4px 0 #0006;width:100%;max-width:540px;max-height:92vh;overflow:auto;padding:16px}
+.sheet :is(h2,h3){font-size:15px;margin-bottom:4px}
+.sheet p{margin:8px 0}
+dialog.sheet{margin:auto;color:inherit}dialog::backdrop{background:#0009}
+fieldset{margin:0 0 10px}legend{font-weight:700;padding:0 4px}
+.marca{display:flex;align-items:center;gap:8px}
+.card.plano{border-color:var(--foco)}
+.sheet .sub{color:var(--fraco);font-size:12px}
+.rowbtns{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.colors{display:flex;gap:7px;flex-wrap:wrap}
+.colors button{width:32px;height:32px;border-radius:6px;border:2px solid var(--linha)}
+.colors button.on{outline:3px solid var(--foco)}
+.toast{position:fixed;z-index:10001;left:50%;translate:-50%;top:16px;background:var(--linha);color:#fff;border:2px solid #fff3;border-radius:6px;padding:8px 14px;width:max-content;max-width:88vw;text-align:center}
+
+@media(max-width:700px){
+:root{--rodape:calc(62px + env(safe-area-inset-bottom))}
+body{padding-bottom:var(--rodape)}
+.site>div{height:76px;gap:8px;padding:0 10px}
+.site>div>.px{width:42px;height:42px}
+.site h1 .px{width:116px;height:46px}
+.turma{display:none}
+#entrarHotel{margin-left:auto;font-size:14px;padding:8px 10px}
+#hotelVoltar{left:auto;right:8px;translate:none}
+nav.menu{position:fixed;inset:auto 0 0;z-index:50;gap:2px;margin:0;padding:5px 5px calc(5px + env(safe-area-inset-bottom));border:0;border-top:2px solid var(--linha)}
+nav.menu button{flex:1;min-width:0;flex-direction:column;justify-content:end;gap:1px;height:50px;padding:0 0 1px;border-radius:6px;font-size:11px}
+nav.menu .px{height:33px;max-width:44px;object-fit:none}
+nav.menu .badge{position:absolute;top:0;left:calc(50% + 10px)}
+.wrap{padding:10px;border-width:0;border-radius:0;min-height:calc(100vh - 76px - var(--rodape))}
+.abas{margin:-10px -10px 10px;padding:6px 8px 0;border-radius:0}
+.abas button{flex:1;padding:7px 4px}
+input,select,textarea{font-size:16px}/* menor que isso o iPhone dá zoom ao tocar */
+.btn,.btn-lime,.btn-ghost{padding:9px 11px}
+.actions .btn,.actions .btn-lime,.actions .btn-ghost{flex:1 1 40%}
+.chathead>div:nth-child(2){min-width:96px}
+.stack .avatar{margin-left:-20px}
+.chathead .btn:not(.icone){order:2;flex:1 1 auto}
+.composer{margin:12px -10px -10px;padding:8px;border-radius:0}
+.kanban{grid-template-columns:repeat(4,82vw);overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:6px}
+.kanban-col{scroll-snap-align:start}
+.modal{align-items:flex-end;padding:6px}
+}

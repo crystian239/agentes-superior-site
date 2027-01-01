@@ -178,7 +178,8 @@ export function ligarCompanheiros({ motor, eu, estado, figurino, novo, avisar, b
                 proxFala.set(b, agora + (b.intervalo ?? 14) * 1000);
                 const f = proximaFalaBot(b);
                 if (f) balao(`${b.nome}: ${f}`);
-                if (b.passear !== false && !a.de && !a.caminho.length && !a.seguindo) {
+                // Agente de IA tem a rotina dele (ponte-mobile.js).
+                if (b.passear !== false && !a.agenteId && !a.de && !a.caminho.length && !a.seguindo) {
                     const [dx, dy] = [[1, 0], [-1, 0], [0, 1], [0, -1]][Math.floor(Math.random() * 4)];
                     const c = [a.casa[0] + dx, a.casa[1] + dy];
                     if (motor.sala.apoio(...c) && !motor.ocupada(...c, a)) motor.andar(a, ...c);

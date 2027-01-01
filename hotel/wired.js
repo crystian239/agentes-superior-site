@@ -33,7 +33,7 @@ export function ligarWired({ motor, eu, estado, novo, icone, salvar, avisar, bal
     function estadoMudou(m) { acomodar(); guardar(); disparar({ tipo: 'estado', mobi: m }); }
 
     const mundo = () => {
-        eu.equipe = equipe;
+        equipe = eu.equipe ?? 0;   // o portão dos jogos também troca o time
         return {
             sala: motor.sala, moveis: motor.sala.dados.moveis, salas: estado.salas, eu, usuarios: motor.avatares, nome: estado.nome, equipe, placar, pessoas: motor.avatares.length,
             agora: new Date(), desde: (performance.now() - zerado) / 1000, ocupada: (x, y) => motor.ocupada(x, y), direcoes: classe => motor.visual(classe)?.direcoes ?? [0],
@@ -675,7 +675,7 @@ export function ligarWired({ motor, eu, estado, novo, icone, salvar, avisar, bal
     }
     function entrou() {
         const { dados } = motor.sala;
-        alarmes = new WeakMap(); vezes = new WeakMap(); zerado = performance.now(); placar = [0, 0, 0, 0, 0]; equipe = 0; congelado = null; motor.aparencias = new WeakMap(); motor.cliques = new WeakMap();
+        alarmes = new WeakMap(); vezes = new WeakMap(); zerado = performance.now(); placar = [0, 0, 0, 0, 0]; equipe = eu.equipe = 0; congelado = null; motor.aparencias = new WeakMap(); motor.cliques = new WeakMap();
         transacoes.clear(); tela.resetar(); clearTimeout(efeitoTimer);
         for (const [chave, tipo] of [['bots', 'bot'], ['mascotes', 'pet']]) {
             for (const reg of dados[chave] ?? []) {

@@ -2,18 +2,19 @@
 export const MAX_LADO = 32;
 export const ALTURAS = '0123456789abcdefghijklmnopqrstuvw';
 
-const PALETA = [
-    '#989865', '#87a86b', '#6ea88b', '#5d9fb0', '#5a82c4', '#746dc4', '#9e68b8', '#c46894',
-    '#c96f62', '#d48d55', '#d9b54e', '#b6c94f', '#72bd57', '#4fb8a3', '#4da2d4', '#6d7de0',
-    '#9f71e0', '#d66ec7', '#e06e8c', '#e38d66', '#e6b865', '#d2dc6e', '#92de7a', '#6adbc8',
-    '#7cc7f0', '#97a7f5', '#c199f5', '#ed9ce0', '#f5a2b8', '#f5bc9c', '#f5da9c', '#e6e6c8', '#ffffff',
-];
-
-export const corDaAltura = ch => {
-    if (ch === 'x') return '#1a1d21';
-    const i = ALTURAS.indexOf(ch);
-    return i >= 0 ? PALETA[i] : '#1a1d21';
-};
+// A casa em um ponto do mundo: a mais da frente com piso, contando a lateral do bloco, ou a vazia no nível do chão.
+export function casaEm(sala, px, py) {
+    let achou = null;
+    sala.piso.forEach((linha, y) => linha.forEach((h, x) => {
+        if (h === null) return;
+        const topo = h + (sala.degraus[y][x] ? .5 : 0), pe = Math.min(h - .25, sala.base(x + 1, y) ?? 99, sala.base(x, y + 1) ?? 99);
+        const dx = Math.abs(px - (x - y) * 32), cy = (x + y) * 16 - topo * 32;
+        if (dx <= 32 && py >= cy - 16 + dx / 2 && py <= cy + 16 - dx / 2 + (topo - pe) * 32 && (!achou || x + y > achou[0] + achou[1])) achou = [x, y];
+    }));
+    if (achou) return achou;
+    const x = Math.floor(px / 64 + py / 32 + .5), y = Math.floor(py / 32 - px / 64 + .5);
+    return x >= 0 && y >= 0 && x < sala.largura && y < sala.fundo && sala.base(x, y) === null ? [x, y] : null;
+}
 
 export const casasDaPlanta = p => (p?.mapa ?? []).join('').replaceAll('x', '').length - (p?.porta ? 1 : 0);
 

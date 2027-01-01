@@ -1,3 +1,4 @@
+import { tocar } from './som.js';
 // Painel de Economia: carteira, preços, presentes, mercado, trocas (9 espaços, 2 etapas) e clubes (HC/BC).
 import { pedir } from './conta-ui.js';
 import {
@@ -111,7 +112,7 @@ export function ligarEconomia({ estado, catalogo, novo, avisar, salvar, contarNo
                         } else {
                             const r = await pedir('/economia', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acao: 'comprar_mercado', id: o.id }) }).then(async x => ({ ok: x.ok, data: await x.json() })).catch(() => null);
                             if (!r?.ok) return avisar(r?.data?.erro || 'Erro ao comprar no mercado.');
-                            aplicarCarteira(r.data.carteira); ofertas = r.data.mercado;
+                            aplicarCarteira(r.data.carteira); ofertas = r.data.mercado; tocar('moeda');
                             guardar(estado.inventario, o.classe, 1); contarNovos(); onProgresso?.('comerciante', 1); salvar();
                             avisar(`Você comprou ${o.nome} por ${o.preco}c!`); desenharLista();
                         }

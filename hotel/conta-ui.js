@@ -99,12 +99,7 @@ export function ligarConta({ getEstado, aplicarEstadoConta, novo, avisar, aplica
                         renderizar();
                         avisar(`Importado: ${r.migrados?.salas ?? 0} salas e ${r.migrados?.itens ?? 0} itens.`);
                     } }),
-                    novo('button', { type: 'button', textContent: 'Sair da conta', onclick: async () => {
-                        if (!await salvarNaConta(true) && !confirm('As últimas mudanças não foram salvas. Sair mesmo assim?')) return;
-                        contaAtual = null;
-                        await pedir('/conta', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acao: 'sair' }) }).catch(() => {});
-                        gravarToken(''); location.reload();
-                    } }),
+                    novo('button', { type: 'button', textContent: 'Sair da conta', onclick: sair }),
                 ].filter(Boolean)),
             );
             return;
@@ -151,11 +146,19 @@ export function ligarConta({ getEstado, aplicarEstadoConta, novo, avisar, aplica
         );
     }
 
+    async function sair() {
+        if (!await salvarNaConta(true) && !confirm('As últimas mudanças não foram salvas. Sair mesmo assim?')) return;
+        contaAtual = null;
+        await pedir('/conta', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acao: 'sair' }) }).catch(() => {});
+        gravarToken(''); location.reload();
+    }
+
     abas.forEach(b => { b.onclick = () => { aba = b.dataset.aba; renderizar(); }; });
 
     return {
         abrir(qual) { if (qual) aba = qual; renderizar(); },
         restaurarSessao,
+        sair,
         salvarNaConta,
         get token() { return token; },
         get contaAtual() { return contaAtual; },

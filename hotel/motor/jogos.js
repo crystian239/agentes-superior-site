@@ -2,22 +2,22 @@
 import { hojeStr } from './wired.js';
 
 export const EMBLEMAS = [
-    { codigo: 'AURORA', nome: 'Hóspede Aurora', desc: 'Boas-vindas ao Hotel Aurora.', icone: '☀', cor: '#f0b429' },
-    { codigo: 'HC_AURORA', nome: 'Membro HC', desc: 'Assinante do Habbo Club.', icone: '♛', cor: '#d4a017' },
-    { codigo: 'BC_AURORA', nome: 'Construtor BC', desc: 'Assinante do Builders Club.', icone: '⚒', cor: '#3c8dc5' },
-    { codigo: 'EXP', nome: 'Explorador', desc: 'Visitou várias salas do hotel.', icone: '🧭', cor: '#2f7f86' },
-    { codigo: 'ARQ', nome: 'Arquiteto', desc: 'Decorou salas com vários móveis.', icone: '🏗', cor: '#5c8f38' },
-    { codigo: 'COM', nome: 'Comunicador', desc: 'Conversou bastante nas salas.', icone: '💬', cor: '#5a6bc9' },
-    { codigo: 'FOTO', nome: 'Fotógrafo', desc: 'Registrou fotos com a câmera.', icone: '📷', cor: '#8e44ad' },
-    { codigo: 'WIR', nome: 'Mestre Wired', desc: 'Configurou peças WIRED.', icone: '⚡', cor: '#e67e22' },
-    { codigo: 'PET', nome: 'Treinador', desc: 'Cuidou e treinou mascotes.', icone: '🐾', cor: '#b87236' },
-    { codigo: 'ANF', nome: 'Anfitrião', desc: 'Promoveu eventos no hotel.', icone: '🎉', cor: '#d94862' },
-    { codigo: 'CAMP', nome: 'Campeão', desc: 'Venceu partidas nos jogos.', icone: '🏆', cor: '#d4a017' },
-    { codigo: 'MERC', nome: 'Comerciante', desc: 'Negociou no mercado ou trocas.', icone: '💰', cor: '#2e8b57' },
-    { codigo: 'COL', nome: 'Colecionador', desc: 'Adquiriu móveis no catálogo.', icone: '📦', cor: '#4674a6' },
-    { codigo: 'SOC', nome: 'Sociável', desc: 'Fez amizades no hotel.', icone: '❤', cor: '#c9385f' },
-    { codigo: 'EST', nome: 'Estiloso', desc: 'Salvou visuais no guarda-roupa.', icone: '✨', cor: '#9c52b5' },
-    { codigo: 'MOD', nome: 'Guardião', desc: 'Manteve a comunidade segura.', icone: '🛡', cor: '#34495e' },
+    { codigo: 'AURORA', nome: 'Hóspede Aurora', desc: 'Boas-vindas ao Hotel Aurora.', cor: '#f0b429' },
+    { codigo: 'HC_AURORA', nome: 'Membro HC', desc: 'Assinante do Habbo Club.', cor: '#d4a017' },
+    { codigo: 'BC_AURORA', nome: 'Construtor BC', desc: 'Assinante do Builders Club.', cor: '#3c8dc5' },
+    { codigo: 'EXP', nome: 'Explorador', desc: 'Visitou várias salas do hotel.', cor: '#2f7f86' },
+    { codigo: 'ARQ', nome: 'Arquiteto', desc: 'Decorou salas com vários móveis.', cor: '#5c8f38' },
+    { codigo: 'COM', nome: 'Comunicador', desc: 'Conversou bastante nas salas.', cor: '#5a6bc9' },
+    { codigo: 'FOTO', nome: 'Fotógrafo', desc: 'Registrou fotos com a câmera.', cor: '#8e44ad' },
+    { codigo: 'WIR', nome: 'Mestre Wired', desc: 'Configurou peças WIRED.', cor: '#e67e22' },
+    { codigo: 'PET', nome: 'Treinador', desc: 'Cuidou e treinou mascotes.', cor: '#b87236' },
+    { codigo: 'ANF', nome: 'Anfitrião', desc: 'Promoveu eventos no hotel.', cor: '#d94862' },
+    { codigo: 'CAMP', nome: 'Campeão', desc: 'Venceu partidas nos jogos.', cor: '#d4a017' },
+    { codigo: 'MERC', nome: 'Comerciante', desc: 'Negociou no mercado ou trocas.', cor: '#2e8b57' },
+    { codigo: 'COL', nome: 'Colecionador', desc: 'Adquiriu móveis no catálogo.', cor: '#4674a6' },
+    { codigo: 'SOC', nome: 'Sociável', desc: 'Fez amizades no hotel.', cor: '#c9385f' },
+    { codigo: 'EST', nome: 'Estiloso', desc: 'Salvou visuais no guarda-roupa.', cor: '#9c52b5' },
+    { codigo: 'MOD', nome: 'Guardião', desc: 'Manteve a comunidade segura.', cor: '#34495e' },
 ];
 
 export const CONQUISTAS = [
@@ -69,7 +69,7 @@ export function registrarProgresso(estado, chave, delta = 1) {
             estado.conquistasGanhas[chave] = novoTier;
             estado.xp = (estado.xp ?? 0) + def.xp;
             estado.moedas ??= { creditos: 1000, duckets: 500, diamantes: 50 };
-            estado.moedas.duckets += def.dk;
+            estado.moedas.duckets = (estado.moedas.duckets ?? 0) + def.dk;
             if (!estado.emblemasDesbloqueados.includes(def.emblema)) estado.emblemasDesbloqueados.push(def.emblema);
             ganhas.push({ ...def, tier: novoTier });
         }
@@ -105,7 +105,7 @@ export function resgatarMissao(estado, id, agora = new Date()) {
     estado.missoes[id].resgatada = true;
     estado.xp = (estado.xp ?? 0) + m.xp;
     estado.moedas ??= { creditos: 1000, duckets: 500, diamantes: 50 };
-    estado.moedas.duckets += m.dk;
+    estado.moedas.duckets = (estado.moedas.duckets ?? 0) + m.dk;
     return { ok: true, xp: m.xp, dk: m.dk };
 }
 

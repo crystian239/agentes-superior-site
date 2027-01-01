@@ -29,12 +29,22 @@ export function ligarJogos({ motor, eu, estado, novo, avisar, salvar, getSalaAtu
         return eventos;
     }
 
+    // O placar muda sem refazer a janela: o foco e o clique de quem está nela continuam valendo.
+    let placarNa = () => {};
     setInterval(() => {
         if (!partida?.ativa) return;
         partida.restante--;
-        if (partida.restante <= 0) finalizarPartida();
-        else if (!painel.hidden && aba === 'partidas') renderizarPartidas();
+        if (partida.restante <= 0) finalizarPartida(); else placarNa();
     }, 1000);
+
+    function comecarPartida(tipo, dica) {
+        // Os pisos e blocos da partida anterior voltam ao começo.
+        for (const m of motor.sala?.dados.moveis ?? []) if (tipo === 'banzai' ? m.classe === 'bb_patch1' : tipo === 'freeze' && m.classe === 'es_box') { m.estado = 0; m.desde = motor.tempo; delete m.quebrado; }
+        partida = iniciarPartida(tipo, 90);
+        eu.equipe = eu.equipe || 1;
+        avisar(dica);
+        renderizarPartidas();
+    }
 
     function finalizarPartida() {
         if (!partida) return;
@@ -46,18 +56,23 @@ export function ligarJogos({ motor, eu, estado, novo, avisar, salvar, getSalaAtu
         notificar?.('jogo', `${msg} +${r.recompensaXp} XP, +${r.recompensaDk}dk`);
         avisar(msg);
         salvar();
-        if (!painel.hidden && aba === 'partidas') renderizarPartidas();
+        if (aba === 'partidas') renderizarPartidas();
     }
 
     function renderizarPartidas() {
-        const placarHtml = partida ? novo('div', { className: 'jogo-placar' },
-            novo('strong', { textContent: `${partida.tipo.toUpperCase()} · ${partida.ativa ? `${partida.restante}s` : 'Encerrada'}` }),
-            novo('div', { className: 'eco-saldos' }, ...[1, 2, 3, 4].map(i => novo('div', {}, novo('small', { textContent: EQUIPES[i] }), novo('strong', { textContent: partida.placar[i] ?? 0 })))),
+        const titulo = novo('strong'), pontos = [1, 2, 3, 4].map(() => novo('strong'));
+        placarNa = () => {
+            titulo.textContent = `${{ banzai: 'Banzai', freeze: 'Freeze', futebol: 'Futebol' }[partida.tipo]} · ${partida.ativa ? `${partida.restante}s` : 'Encerrada'}`;
+            pontos.forEach((p, i) => { p.textContent = String(partida.placar[i + 1] ?? 0); });
+        };
+        if (partida) placarNa(); else placarNa = () => {};
+        const placarHtml = partida ? novo('div', { className: 'jogo-placar' }, titulo,
+            novo('div', { className: 'eco-saldos' }, ...pontos.map((p, i) => novo('div', {}, novo('small', { textContent: EQUIPES[i + 1] }), p))),
         ) : novo('p', { className: 'vazio-txt', textContent: 'Nenhuma partida em andamento.' });
         const botoes = novo('div', { className: 'acoes' },
-            novo('button', { type: 'button', textContent: 'Iniciar Banzai', onclick: () => { partida = iniciarPartida('banzai', 90); eu.equipe = eu.equipe || 1; avisar('Battle Banzai iniciado! Pise nos pisos bb_patch1.'); renderizarPartidas(); } }),
-            novo('button', { type: 'button', textContent: 'Iniciar Freeze', onclick: () => { partida = iniciarPartida('freeze', 90); eu.equipe = eu.equipe || 1; avisar('Freeze iniciado! Duplo clique em es_tile explode em cruz.'); renderizarPartidas(); } }),
-            novo('button', { type: 'button', textContent: 'Iniciar Futebol', onclick: () => { partida = iniciarPartida('futebol', 90); eu.equipe = eu.equipe || 1; avisar('Partida de Futebol iniciada!'); renderizarPartidas(); } }),
+            novo('button', { type: 'button', textContent: 'Banzai', onclick: () => comecarPartida('banzai', 'Banzai iniciado! Ande sobre os pisos para pintar com a cor do seu time.') }),
+            novo('button', { type: 'button', textContent: 'Freeze', onclick: () => comecarPartida('freeze', 'Freeze iniciado! Dê dois cliques no piso da arena para jogar a bola de neve.') }),
+            novo('button', { type: 'button', textContent: 'Futebol', onclick: () => comecarPartida('futebol', 'Futebol iniciado! Cada gol vale um ponto.') }),
             ...(partida?.ativa ? [novo('button', { type: 'button', textContent: 'Encerrar', onclick: finalizarPartida })] : []),
         );
         const arena = salasPublicas.find(s => s.id === 'pub-arena');
@@ -76,7 +91,8 @@ export function ligarJogos({ motor, eu, estado, novo, avisar, salvar, getSalaAtu
             e.preventDefault();
             if (!sala?.id) return;
             const r = await pedir('/eventos', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acao: 'promover', salaId: sala.id, salaNome: sala.nome, titulo: titIn.value, desc: descIn.value, categoria: sala.categoria ?? 'Festas', minutos: 60 }) }).then(x => x.ok ? x.json() : null).catch(() => null);
-            if (r) { eventos = r.eventos; avancar('anfitriao', 1); avisar('Evento promovido!'); renderizarEventos(); }
+            if (!r) return avisar('Só o dono da sala promove eventos nela.');
+            eventos = r.eventos; avancar('anfitriao', 1); avisar('Evento promovido!'); renderizarEventos();
         };
         const lista = eventos.map(ev => novo('div', { className: 'com-item' },
             novo('div', { style: 'flex:1;min-width:0' }, novo('strong', { textContent: ev.titulo }), novo('small', { textContent: `${ev.salaNome} · ${ev.dono}` })),
@@ -98,7 +114,7 @@ export function ligarJogos({ motor, eu, estado, novo, avisar, salvar, getSalaAtu
             const meta = c.metas[Math.min(tier, c.metas.length - 1)];
             return novo('div', { className: 'com-item' },
                 novo('div', { style: 'flex:1;min-width:0' }, novo('strong', { textContent: `${c.nome} (${tier}/3)` }), novo('small', { textContent: `${c.desc} · ${atual}/${meta}` })),
-                novo('span', { textContent: tier >= 3 ? '🏆' : `${Math.min(100, Math.round(atual * 100 / meta))}%` }),
+                novo('span', { textContent: tier >= 3 ? 'Completa' : `${Math.min(100, Math.round(atual * 100 / meta))}%` }),
             );
         });
         corpo.replaceChildren(topo, ...lista);
@@ -125,7 +141,7 @@ export function ligarJogos({ motor, eu, estado, novo, avisar, salvar, getSalaAtu
             novo('p', { className: 'vazio-txt', textContent: 'Clique para equipar ou remover do perfil (até 5).' }),
             novo('div', { className: 'emb-grade' }, ...EMBLEMAS.map(e => {
                 const tem = desbl.has(e.codigo);
-                const b = novo('button', { type: 'button', disabled: !tem, title: e.desc, textContent: `${e.icone} ${e.nome}`, onclick: () => {
+                const b = novo('button', { type: 'button', disabled: !tem, title: e.desc, textContent: e.nome, onclick: () => {
                     if (ativos.has(e.codigo)) estado.emblemas = estado.emblemas.filter(x => x !== e.codigo);
                     else if (estado.emblemas.length < 5) estado.emblemas.push(e.codigo);
                     else return avisar('Máximo de 5 emblemas ativos.');
@@ -155,13 +171,23 @@ export function ligarJogos({ motor, eu, estado, novo, avisar, salvar, getSalaAtu
             if (mobi.classe === 'es_exit') { eu.equipe = 0; avisar('Você saiu da arena.'); }
             if (mobi.classe === 'bb_patch1' && partida?.ativa) {
                 const r = pisarBanzai(mobi, eu.equipe || 1, partida.placar);
-                if (r.mudou) mobi.desde = motor.tempo;
+                if (r.mudou) { mobi.desde = motor.tempo; placarNa(); }
             }
+        },
+        // Cada placar do time na sala sobe um; devolve os que mudaram.
+        aoGol(cor, bola) {
+            const placares = motor.sala.dados.moveis.filter(m => m.classe === `fball_score_${cor}`);
+            for (const m of placares) { m.estado = ((m.estado ?? 0) + 1) % 100; m.desde = motor.tempo; }
+            if (partida?.ativa && partida.tipo === 'futebol') { partida.placar['_rgby'.indexOf(cor)]++; placarNa(); }
+            avisar(`GOL! ${motor.sala.info(bola)?.nome ?? 'A bola'} entrou na trave ${{ r: 'vermelha', g: 'verde', b: 'azul', y: 'amarela' }[cor]}${placares.length ? ` (${placares[0].estado})` : ''}.`);
+            salvar();
+            return placares;
         },
         aoUsarJogo(mobi) {
             if (mobi.classe === 'es_tile' && partida?.ativa) {
                 const r = explodirFreeze([mobi.x, mobi.y], motor.sala.dados.moveis, motor.avatares, eu.equipe || 1, partida.placar);
-                avisar(`Bola de neve Freeze! ${r.quebrados.length} bloco(s) quebrado(s).`);
+                placarNa();
+                avisar(`Bola de neve! ${r.quebrados.length} bloco(s) quebrado(s).`);
                 return true;
             }
             if (mobi.classe === 'bb_rnd_tele') {

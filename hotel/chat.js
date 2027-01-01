@@ -1,6 +1,7 @@
 import { pedir } from './conta-ui.js';
 import { noMundo, PLACAS } from './motor/motor.js';
 import { simples } from './motor/navegador.js';
+import { tocar } from './som.js';
 import { CHAT_PADRAO, abafarFala, alcanceFala, estaBloqueado, estaSilenciado, extrairCorHc } from './motor/social.js';
 import { hcAtivo } from './motor/economia.js';
 
@@ -27,26 +28,36 @@ export function comando(texto) {
     return [placa ? 'Placa' : 'Dançar', +valor];
 }
 
+// Como no .exe: ":gritar mensagem" e ":sussurrar nome mensagem". O nome pode ter espaço: vale o mais comprido de quem está na sala.
+export function lerFala(digitado, presentes) {
+    const c = digitado.match(/^\s*:(sussurrar|whisper|gritar|shout)(\s+|$)/i);
+    if (!c) return { modo: 'falar', texto: digitado.trim(), prefixo: 0 };
+    const resto = digitado.slice(c[0].length);
+    if (/gritar|shout/i.test(c[1])) return { modo: 'gritar', texto: resto.trim(), prefixo: c[0].length };
+    const para = [...presentes].sort((a, b) => b.nome.length - a.nome.length)
+        .find(p => resto.toLowerCase().startsWith(p.nome.toLowerCase()) && (resto.length === p.nome.length || resto[p.nome.length] === ' '));
+    const prefixo = c[0].length + (para ? Math.min(resto.length, para.nome.length + 1) : 0);
+    return { modo: 'sussurrar', para, texto: digitado.slice(prefixo).trim(), prefixo };
+}
+
 export function ligarChat({ motor, eu, estado, wired, novo, avisar, abrirPainel, agir, recolherTudo, getSalaAtual, getToken, onPessoas, onAvatar, onSalaEvento, onContaMudou, onWiredSync, onTroca, onCampainha, onInteracao, onDm, onAmizade, onModeracao, onPresente, onFalaLocal }) {
-    const $ = s => document.querySelector(s), campo = $('#fala input'), modo = $('#modo'), destino = $('#destino');
+    const $ = s => document.querySelector(s), campo = $('#fala input');
     const mensagens = $('#mensagens'), baloes = $('#baloes'), historicos = new WeakMap();
-    let conexao, chave, id, historico;
+    let conexao, chave, id, historico, presentes = [];
     const mostrar = () => { mensagens.scrollTop = mensagens.scrollHeight; };
     const cfgChat = () => ({ ...CHAT_PADRAO, ...(getSalaAtual?.()?.chatCfg ?? {}) });
 
+    function noChat(texto) { campo.value = texto; campo.focus(); campo.oninput(); }
     function escolher(alvo) {
-        if (![...destino.options].some(o => o.value === alvo)) return avisar('Esta pessoa já saiu da sala.');
-        modo.value = 'sussurrar'; destino.hidden = false; destino.value = alvo; campo.focus();
+        const p = presentes.find(p => p.id === alvo);
+        if (!p) return avisar('Esta pessoa já saiu da sala.');
+        noChat(`:sussurrar ${p.nome} `);
     }
-    modo.onchange = () => {
-        destino.hidden = modo.value !== 'sussurrar';
-        if (!destino.hidden && !destino.value) destino.focus(); else campo.focus();
-    };
-    destino.onchange = () => campo.focus();
 
-    function balao({ modo, texto, nome, de, para, x: mx, y: my }) {
+    function balao({ modo, texto, nome, de, para, fim: acabou, x: mx, y: my, soBalao }) {
         const meu = de === id, recado = modo === 'wired';
         if (!recado && !meu && nome && estaBloqueado(estado?.bloqueados, nome)) return;
+        if (!meu && (para || acabou)) tocar('mensagem');   // sussurro, ou o agente terminou
         const cfg = cfgChat();
         const alc = !recado && !meu && mx != null && my != null ? alcanceFala(modo, [mx, my], eu.casa, cfg.alcance) : { visivel: true, distante: false };
         if (!alc.visivel) return;
@@ -59,9 +70,12 @@ export function ligarChat({ motor, eu, estado, wired, novo, avisar, abrirPainel,
         const linha = novo('p', { className: `${modo}${alc.distante ? ' distante' : ''}` }, novo('time', {}, hora), quem, exibido);
         if (corInfo.cor) linha.style.color = corInfo.cor;
         const fim = mensagens.scrollTop + mensagens.clientHeight >= mensagens.scrollHeight - 8;
-        historico.push(linha); mensagens.append(linha);
-        if (historico.length > 100) historico.shift().remove();
-        if (fim || meu) mostrar();
+        // Conversa entre agentes aparece só no balão sobre a cabeça, não no histórico.
+        if (!soBalao) {
+            historico.push(linha); mensagens.append(linha);
+            if (historico.length > 100) historico.shift().remove();
+            if (fim || meu) mostrar();
+        }
 
         const falante = meu ? eu : motor.avatares.find(a => a.idSessao === de);
         const [wx, wy] = falante ? noMundo(falante.x, falante.y, falante.z) : [0, 0];
@@ -83,10 +97,8 @@ export function ligarChat({ motor, eu, estado, wired, novo, avisar, abrirPainel,
     }
 
     function lista(pessoas) {
-        const anterior = destino.value, outros = pessoas.filter(p => p.id !== id);
-        destino.replaceChildren(new Option(outros.length ? 'Para quem?' : 'Só você aqui', ''), ...outros.map(p => new Option(p.nome, p.id)));
-        if (outros.some(p => p.id === anterior)) destino.value = anterior;
-        $('#presenca').textContent = chave ? `${pessoas.length} no chat · Você é ${pessoas.find(p => p.id === id)?.nome}` : 'Conectando ao chat…';
+        presentes = pessoas.filter(p => p.id !== id);
+        $('#titulo small').textContent = chave ? '' : 'Conectando ao chat…';
         onPessoas?.(pessoas, id);
     }
 
@@ -95,7 +107,7 @@ export function ligarChat({ motor, eu, estado, wired, novo, avisar, abrirPainel,
         historico = historicos.get(sala) ?? [];
         historicos.set(sala, historico);
         mensagens.replaceChildren(...historico); mostrar(); baloes.replaceChildren();
-        campo.value = ''; modo.value = 'falar'; destino.hidden = true;
+        campo.value = '';
         const params = { sala: sala.id, figura: eu.figura, lema: eu.lema || '', x: String(eu.casa[0]), y: String(eu.casa[1]), dir: String(eu.dir) };
         const tk = getToken?.();
         if (tk) params.token = tk;
@@ -112,6 +124,7 @@ export function ligarChat({ motor, eu, estado, wired, novo, avisar, abrirPainel,
             else if (m.troca) onTroca?.(m.troca);
             else if (m.campainha) onCampainha?.(m.campainha);
             else if (m.interacao) onInteracao?.(m.interacao);
+            else if (m.conviteIA && parent !== window && document.referrer && new URL(document.referrer).origin === location.origin) parent.atualizarTime?.();
             else if (m.dm) onDm?.(m.dm);
             else if (m.amizade) onAmizade?.(m.amizade);
             else if (m.moderacao) onModeracao?.(m.moderacao);
@@ -134,22 +147,30 @@ export function ligarChat({ motor, eu, estado, wired, novo, avisar, abrirPainel,
         if (r?.ok) { if (campo.value.startsWith(':')) campo.value = ''; return; }
         avisar((await r?.json().catch(() => null))?.erro || 'O pedido não chegou ao agente. Tente de novo.');
     }
-    campo.oninput = () => { campo.maxLength = AGENTE.test(campo.value) ? 1014 : 120; };
+    campo.oninput = () => {
+        campo.maxLength = AGENTE.test(campo.value) ? 1014 : 120 + lerFala(campo.value, presentes).prefixo;
+        const prefixo = campo.value.match(/^@([^@]*)$/)?.[1]?.toLowerCase();
+        const nomes = ['todos', ...window.equipeHotel().map(a => a.nome), ...presentes.map(p => p.nome)];
+        $('#mencoes').replaceChildren(...(prefixo == null ? [] : [...new Set(nomes)]
+            .filter(n => n.toLowerCase().startsWith(prefixo)).map(n => new Option('', '@'+n+' '))));
+    };
 
-    async function falar(tipo) {
-        const texto = campo.value.trim();
+    async function falar(gritar) {
+        const digitado = campo.value, lida = lerFala(digitado, presentes), { texto } = lida;
+        const tipo = gritar && lida.modo === 'falar' ? 'gritar' : lida.modo;
+        if (lida.modo === 'sussurrar' && !lida.para) return avisar('Ninguém com esse nome na sala. Escreva :sussurrar nome mensagem.');
         if (!texto) return;
-        const ordem = texto.match(AGENTE);
+        if (!lida.prefixo && window.equipeHotel().length && parent.comandoEquipe(texto)) { campo.value = ''; return; }
+        const ordem = !lida.prefixo && texto.match(AGENTE);
         if (ordem) return pedirAoAgente(ordem[1].toLowerCase(), texto.slice(ordem[0].length).trim());
-        const acao = comando(texto);
+        const acao = !lida.prefixo && comando(texto);
         if (acao) {
             campo.value = '';
             if (acao[0] === 'Ajuda') return abrirPainel('ajuda');
             if (acao[0] === 'Recolher tudo') return recolherTudo();
             return agir(...acao);
         }
-        const privado = tipo === 'sussurrar', para = privado ? destino.value : undefined;
-        if (privado && !para) return avisar('Escolha alguém da sala para receber o sussurro.');
+        const privado = tipo === 'sussurrar', para = lida.para?.id;
         if (!chave) return avisar('O chat está desconectado. Tente de novo em instantes.');
         campo.value = '';
         eu.dormindo = false;
@@ -164,13 +185,17 @@ export function ligarChat({ motor, eu, estado, wired, novo, avisar, abrirPainel,
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ chave, modo: tipo, texto, para, x: eu.casa[0], y: eu.casa[1] }),
         }).catch(() => null);
+        if (resposta?.ok && origem === conexao && !privado && texto.startsWith('@') && window.equipeHotel().length)
+            parent.mencionarHotel(texto,getSalaAtual().id,eu.nome);
         if (resposta?.ok || origem !== conexao) return;
-        if (!campo.value && (!privado || modo.value === tipo && destino.value === para)) campo.value = texto;
+        if (!campo.value) campo.value = digitado;
         avisar(resposta?.status === 403 ? 'Você está silenciado nesta sala.' : resposta?.status === 429 ? 'Muitas mensagens. Aguarde alguns segundos.' : resposta?.status === 409 ? 'O destinatário saiu da sala.' : 'Não foi possível enviar. Tente novamente.');
     }
-    $('#fala').onsubmit = e => { e.preventDefault(); falar(modo.value); };
+    $('#fala').onsubmit = e => { e.preventDefault(); falar(); };
     campo.onkeydown = e => {
-        if (e.key === 'Enter' && e.shiftKey && !e.isComposing && modo.value === 'falar') { e.preventDefault(); falar('gritar'); }
+        if (e.key === 'Enter' && e.shiftKey && !e.isComposing) { e.preventDefault(); falar(true); }
+        // Apagar logo depois de ":sussurrar nome " tira o comando inteiro.
+        else if (e.key === 'Backspace' && campo.selectionStart === campo.value.length && campo.value.endsWith(' ') && lerFala(campo.value, presentes).prefixo === campo.value.length) { e.preventDefault(); campo.value = ''; }
     };
     async function enviarInteracao(tipo, para, item) {
         if (!chave) return false;

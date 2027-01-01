@@ -2,21 +2,21 @@
 (function (global) {
   'use strict';
   var PLATFORMS = {
-    muse:    { id:'muse',    name:'Muse',    url:'https://muse.ai',            symbol:'m',  api:null },
-    claude:  { id:'claude',  name:'Claude',  url:'https://claude.ai',           symbol:'✳',  api:'anthropic' },
-    gemini:  { id:'gemini',  name:'Gemini',  url:'https://gemini.google.com',   symbol:'✦',  api:'gemini' },
-    chatgpt: { id:'chatgpt', name:'ChatGPT', url:'https://chatgpt.com',         symbol:'◎',  api:'openai' },
+    muse:    { id:'muse',    name:'Muse',    url:'https://muse.ai',             api:null },
+    claude:  { id:'claude',  name:'Claude',  url:'https://claude.ai',            api:'anthropic' },
+    gemini:  { id:'gemini',  name:'Gemini',  url:'https://gemini.google.com',    api:'gemini' },
+    chatgpt: { id:'chatgpt', name:'ChatGPT', url:'https://chatgpt.com',          api:'openai' },
     // v3.98: provedores completos. Cada um vira plataforma com espacos
     // proprios e resposta automatica pela chave oficial dele, guardada
     // so neste aparelho. "compativel" e qualquer servico no formato da
     // OpenAI (endereco e modelo configuraveis em Ajustes).
-    openrouter:    { id:'openrouter',    name:'OpenRouter',    url:'https://openrouter.ai',        symbol:'⇄', api:'openrouter' },
-    'opencode-zen':{ id:'opencode-zen',  name:'OpenCode Zen',  url:'https://opencode.ai/zen',      symbol:'Z', api:'opencode-zen' },
-    'opencode-go': { id:'opencode-go',   name:'OpenCode Go',   url:'https://opencode.ai/zen/go',   symbol:'G', api:'opencode-go' },
-    groq:          { id:'groq',          name:'Groq',          url:'https://console.groq.com',     symbol:'⚡', api:'groq' },
-    deepseek:      { id:'deepseek',      name:'DeepSeek',      url:'https://chat.deepseek.com',    symbol:'🐳', api:'deepseek' },
-    mistral:       { id:'mistral',       name:'Mistral',       url:'https://chat.mistral.ai',      symbol:'≋', api:'mistral' },
-    compativel:    { id:'compativel',    name:'Outra API (compatível OpenAI)', url:'', symbol:'🔌', api:'compativel' }
+    openrouter:    { id:'openrouter',    name:'OpenRouter',    url:'https://openrouter.ai',        api:'openrouter' },
+    'opencode-zen':{ id:'opencode-zen',  name:'OpenCode Zen',  url:'https://opencode.ai/zen',      api:'opencode-zen' },
+    'opencode-go': { id:'opencode-go',   name:'OpenCode Go',   url:'https://opencode.ai/zen/go',   api:'opencode-go' },
+    groq:          { id:'groq',          name:'Groq',          url:'https://console.groq.com',     api:'groq' },
+    deepseek:      { id:'deepseek',      name:'DeepSeek',      url:'https://chat.deepseek.com',    api:'deepseek' },
+    mistral:       { id:'mistral',       name:'Mistral',       url:'https://chat.mistral.ai',      api:'mistral' },
+    compativel:    { id:'compativel',    name:'Outra API (compatível OpenAI)', url:'', api:'compativel' }
     // v3.77: sem categoria/aba Flow separada. O Google Flow oficial
     // continua conectado (sessao guardada) como ferramenta do Muse
     // Principal, Gerente e executor de imagem/video.
@@ -40,6 +40,10 @@
     'gerente':'Gerente', 'programador':'Programador', 'designer':'Visual',
     'visual':'Visual', 'revisor':'Revisor', 'testador':'Testador',
     'executor geral':'Executor geral' };
+  // Mesma regra do programa (MemoriaAgente.SemEmoji, em AgentesSala.cs): no começo da linha leva o espaço junto.
+  var EMOJI = '(?:[\\uD83C-\\uD83E][\\uDC00-\\uDFFF]|[\\u2600-\\u27BF\\u2B00-\\u2BFF\\u23E9-\\u23FA\\uFE0F\\u200D\\u20E3])';
+  var TIRA_EMOJI = new RegExp('^((?:#+ |[-*] |\\d+\\. )?)(?:' + EMOJI + '+[ \\t]*)+|[ \\t]*' + EMOJI + '+', 'gm');
+  function semEmoji(texto){ return String(texto || '').replace(TIRA_EMOJI, '$1'); }
   function roleLabel(role){ return ROLE_LABELS[role] || role || 'Agente'; }
   function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,8); }
   function activeAgents(agents){ return agents.filter(function(a){ return a.status !== 'pausado'; }); }
@@ -516,7 +520,7 @@
     var padrao = !!(team && team.padrao);
     var codigo = padrao ? guestShortInvite(g)
       : guestInviteCode({ v:2, u:url, k:anonKey, c:g.credencial });
-    return '🎟️ Convite Agentes Superior para ' + g.nome + '\n' +
+    return 'Convite Agentes Superior para ' + g.nome + '\n' +
       'Abra o aplicativo, toque em "Entrar como convidado" e cole:\n' + codigo;
   }
 
@@ -579,11 +583,11 @@
       'Baixe em ' + formato + ' em boa qualidade e traga o arquivo para a Sala da Equipe.';
   }
   function canvaBridgePrompt(chamado){ return canvaComando(chamado); }
-  var CANVA_ESTADOS = { 'aguardando-login':'⏳ aguardando você logar no Canva oficial — só logar, o Muse termina escondido',
-    'conectado':'✅ Canva conectado — Muse pode criar a arte',
-    'criando':'🎨 Muse criando a arte no Canva oficial',
-    'trazendo':'📎 Trazendo a arte para a sala',
-    'pronto':'✅ Pronto — arte na sala' };
+  var CANVA_ESTADOS = { 'aguardando-login':'aguardando você logar no Canva oficial — só logar, o Muse termina escondido',
+    'conectado':'Canva conectado — Muse pode criar a arte',
+    'criando':'Muse criando a arte no Canva oficial',
+    'trazendo':'Trazendo a arte para a sala',
+    'pronto':'Pronto — arte na sala' };
   function canvaEstadoLabel(estado){ return CANVA_ESTADOS[estado] || CANVA_ESTADOS['aguardando-login']; }
   function canvaMusePedidoTexto(chamado, chave){
     return 'Muse Principal, execute no Canva oficial por mim: missão de ' +
@@ -599,7 +603,7 @@
     return mm ? { chave:mm[1], estado:mm[2] } : null;
   }
   function canvaResultadoTexto(tipo, chamado, nomeArquivo, link, origem){
-    var linhas = ['🤖 Muse Principal · Gerente e executor do Canva: ' + tipo +
+    var linhas = ['Muse Principal · Gerente e executor do Canva: ' + tipo +
       (tipo === 'arte' || tipo === 'apresentação' ? ' pronta' : ' pronto') +
       ' para a missão "' + String(chamado || '').replace(/\s+/g,' ').slice(0,140) + '".' +
       ' Resultado entregue ' + flowDestinoResultado(origem || 'sala') +
@@ -724,11 +728,11 @@
       'personagem inteiro aparecendo, sem texto escrito na imagem e sem marca d\'água.';
   }
   function flowBridgePrompt(chamado){ return flowComando(chamado); }
-  var FLOW_ESTADOS = { 'conectado':'✅ Sessão do Flow conectada — Muse pode gerar',
-    'aguardando-login':'⏳ sessão do Flow caiu — logue de novo na página oficial',
-    'gerando':'≋ Muse gerando no Flow oficial',
-    'trazendo':'📎 Trazendo o resultado para a sala',
-    'pronto':'✅ Pronto — resultado na sala' };
+  var FLOW_ESTADOS = { 'conectado':'Sessão do Flow conectada — Muse pode gerar',
+    'aguardando-login':'sessão do Flow caiu — logue de novo na página oficial',
+    'gerando':'Muse gerando no Flow oficial',
+    'trazendo':'Trazendo o resultado para a sala',
+    'pronto':'Pronto — resultado na sala' };
   function flowEstadoLabel(estado){ return FLOW_ESTADOS[estado] || FLOW_ESTADOS['aguardando-login']; }
   function flowMusePedidoTexto(chamado, chave){
     var tipo = flowTipoMidia(chamado);
@@ -763,7 +767,7 @@
     return 'no mesmo lugar onde a ordem foi dada';
   }
   function flowResultadoTexto(tipo, chamado, nomeArquivo, link, origem){
-    var linhas = ['🤖 Muse Principal · Gerente e executor do Flow: ' + tipo + (tipo === 'vídeo' ? ' pronto' : ' pronta') + ' para a missão "' +
+    var linhas = ['Muse Principal · Gerente e executor do Flow: ' + tipo + (tipo === 'vídeo' ? ' pronto' : ' pronta') + ' para a missão "' +
       String(chamado || '').replace(/\s+/g,' ').slice(0,140) + '".' +
       ' Resultado entregue ' + flowDestinoResultado(origem || 'sala') + '.'];
     if (nomeArquivo && link) linhas.push('[arquivo:' + nomeArquivo + '](' + link + ')');
@@ -1160,7 +1164,7 @@
       descricao: 'Pedido de ' + deNome + ' no Hotel Aurora para @' +
         nomeResp + ': ' + pedidoLimpo +
         ' [hotel-agente:' + String(pedido.id || '') + ']',
-      mensagem: '🏨 Hotel Aurora · pedido para @' + nomeResp +
+      mensagem: 'Hotel Aurora · pedido para @' + nomeResp +
         ' (responsável: ' + nomeResp + ', situação: a fazer) de ' +
         deNome + ': ' + pedidoLimpo +
         ' [hotel-agente:' + String(pedido.id || '') + ']',
@@ -1410,6 +1414,17 @@
       '***').replace(/key=[^&\s"']+/gi, 'key=***')
       .replace(/(Bearer|x-api-key|x-goog-api-key)\s*[:=]?\s*[^\s"']+/gi, '$1 ***');
   }
+  // O consumo que o serviço informou; sem ele, uma estimativa de 4 letras por token.
+  function tokensDaResposta(j, enviado, recebido){
+    var u = (j && (j.usage || j.usageMetadata)) || {};
+    return u.total_tokens || u.totalTokenCount ||
+      (u.input_tokens || 0) + (u.output_tokens || 0) ||
+      Math.ceil((String(enviado || '').length + String(recebido || '').length) / 4);
+  }
+  // Vale tentar a reserva: sem resposta, sem cota, demorou ou o serviço caiu.
+  function erroPassageiro(e){
+    return !!e && [0, 402, 408, 429, 500, 502, 503, 504, 529].indexOf(e.status) >= 0;
+  }
   function provedorErroPt(provedor, status, corpo, chave){
     var nome = (PROVEDORES_API[provedor] || {}).nome || 'serviço';
     var detalhe = limparSegredoTexto(corpo, chave)
@@ -1501,7 +1516,7 @@
       var a = (agents || []).find(function(x){ return x.id === id; });
       return a ? a.name : id;
     });
-    var ata = '🤝 Ata da reunião: ' + reuniao.titulo + '\n' +
+    var ata = 'Ata da reunião: ' + reuniao.titulo + '\n' +
       'Participantes: ' + (nomes.join(', ') || 'equipe') + '\n' +
       (reuniao.pauta ? 'Pauta: ' + reuniao.pauta + '\n' : '') +
       (notas.length ? 'Notas: ' + notas.join(' · ') + '\n' : '') +
@@ -1597,7 +1612,7 @@
   function filaEnfileirar(fila, item){
     var f = (fila || []).slice();
     var it = { id:item.id || uid(), texto:String(item.texto || ''),
-      tipo:item.tipo || 'mensagem', direta:!!item.direta,
+      tipo:item.tipo || 'mensagem', direta:!!item.direta, promptPronto:item.promptPronto, pedidoOriginal:item.pedidoOriginal, hotel:item.hotel, sala:item.sala,
       forcado:!!item.forcado, criado:item.criado || Date.now() };
     if (it.forcado) f.unshift(it); else f.push(it);
     return { fila:f, item:it, posicao:f.indexOf(it) + 1 };
@@ -1760,7 +1775,7 @@
     });
     var quem = Object.keys(porAgente).map(function(n){
       return n + ' (' + porAgente[n] + ')'; }).join(', ');
-    var resumo = '🧾 Conversa compactada neste aparelho (resumo local, ' +
+    var resumo = 'Conversa compactada neste aparelho (resumo local, ' +
       'sem IA): ' + antigas.length + ' mensagens antigas resumidas. ' +
       (missoes.length ? 'Missões do dono: ' + missoes.join(' · ') + '. ' : '') +
       (decisoes.length ? 'Decisões/aprovações: ' + decisoes.join(' · ') + '. ' : '') +
@@ -1864,7 +1879,7 @@
     return { titulo:titulo, pauta:pauta, participantesIds:ids,
       participantesNomes:nomes, quarto:quarto, deNome:deNome,
       ataTexto:ataTexto,
-      mensagem:'🏨🤝 Reunião do Hotel Aurora' +
+      mensagem:'Reunião do Hotel Aurora' +
         (quarto ? ' no quarto ' + quarto : '') + ': ' + titulo +
         ' (chamada por ' + deNome +
         (nomes.length ? '; participantes: ' + nomes.join(', ') : '') +
@@ -1892,7 +1907,7 @@
         (quarto ? ' no quarto ' + quarto : '') + ', de ' + deNome +
         ' para @' + conv.responsavelNome + ': ' + (texto || acao) +
         ' [hotel-agente-acao:' + String(d.id || '') + ']',
-      mensagem:'🏨 Hotel Aurora · ' + acao + ' para @' +
+      mensagem:'Hotel Aurora · ' + acao + ' para @' +
         conv.responsavelNome + ' (responsável: ' + conv.responsavelNome +
         ', situação: a fazer) de ' + deNome + ': ' + (texto || acao) +
         ' [hotel-agente-acao:' + String(d.id || '') + ']',
@@ -1918,13 +1933,74 @@
     return String(texto || '')
       .replace(/\[QUARTO\][\s\S]*?(?:\[\/QUARTO\]|$)/g, '').trim();
   }
+  /* Plano do gerente: as mesmas regras de app-nativo/PlanoGerente.cs. */
+  var BLOCO_PLANO = /(?:```\w*\s*)?\[PLANO\]([\s\S]*?)(?:\[\/PLANO\](?:\s*```)?|$)/i;
+  function simples(t){
+    return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  }
+  function semPlano(texto){
+    return String(texto || '').replace(new RegExp(BLOCO_PLANO.source, 'gi'), '').replace(/\n{3,}/g, '\n\n').trim();
+  }
+  function pedidoGrande(pedido){
+    var s = simples(pedido);
+    if (s.length < 14 || /^:(?!forcar)|^\[(plano aprovado|reuniao)/.test(s)) return false;
+    if (/\b(sistema completo|site completo|aplicativo completo|app completo|dashboard completo|ecommerce|e-commerce|loja virtual|reform[ae]\w*\b.*\b(quarto|sala|site|app|sistema)|refaz\w*\s+tudo|do zero|varias telas|varias paginas|multiplas?\s+(telas|paginas|partes|etapas|fases|funcoes)|arquitetura|migracao|migrar|reestrutur\w*)\b/.test(s)) return true;
+    if (!/\b(cri[ea]\w*|fac[ao]\w*|constru\w*|desenvolv\w*|implement\w*|reform\w*|mont\w*|refator\w*|organiz\w*|migr\w*|reestrutur\w*|planej\w*|atualiz\w*|refaz\w*)\b/.test(s)) return false;
+    return s.length >= 160 || /\bcom\s+[^,.]+,\s*[^,.]+\s+e\s+[^,.]+/.test(s) ||
+      /\b(etapas?|fases?|modulos?|integrac\w*|autenticac\w*|banco de dados|backend e frontend|frontend e backend)\b/.test(s);
+  }
+  function instrucoesPlano(grande){
+    return '[Plano antes de executar]\n' +
+      (grande ? '[Sinal de pedido grande] Este pedido parece amplo ou de várias etapas; avalie propor um plano para o dono aprovar antes de começar.\n' : '') +
+      'Quando o pedido for grande, tiver várias etapas ou alto impacto, não execute ainda: proponha primeiro um plano curto. ' +
+      'Nesse caso, não use [QUARTO] nesta resposta. Use exatamente este bloco JSON, que abre numa janela para o dono aprovar, editar, pedir ajustes ou rejeitar:\n' +
+      '[PLANO]\n{"titulo":"Resumo curto","resumo":"Objetivo geral","etapas":[{"titulo":"Etapa 1","descricao":"O que fazer","responsavel":"nome do agente","criterio":"Como validar","checkpoint":false}],"riscos":["Ponto de atenção"]}\n[/PLANO]\n' +
+      'Fora do bloco, avise em uma frase curta que o plano está pronto. Para pedidos simples, responda e faça normalmente, sem o bloco.';
+  }
+  function extrairPlano(resposta){
+    var m = BLOCO_PLANO.exec(String(resposta || ''));
+    var bruto = m ? m[1].replace(/^\s*```[\w-]*\s*|\s*```\s*$/g, '').trim() : '';
+    if (bruto.length < 15) return null;
+    var limpar = function(v, max){ return semEmoji(typeof v === 'string' ? v : '').replace(/\s+/g, ' ').trim().slice(0, max || 2000); };
+    var plano = { titulo:'Plano proposto', resumo:'', etapas:[], riscos:[] }, j = null;
+    try { j = JSON.parse(bruto.replace(/,\s*([}\]])/g, '$1')); } catch(e){}
+    if (j && typeof j === 'object' && !Array.isArray(j)) {
+      plano.titulo = limpar(j.titulo, 100) || plano.titulo;
+      plano.resumo = limpar(j.resumo || j.objetivo);
+      [].concat(j.etapas || j.passos || []).slice(0, 20).forEach(function(e){
+        if (typeof e === 'string') e = { titulo:e };
+        if (!e) return;
+        var descricao = limpar(e.descricao || e.detalhe || e.tarefa), titulo = limpar(e.titulo || e.nome || descricao, 100);
+        if (titulo) plano.etapas.push({ titulo:titulo, descricao:descricao,
+          responsavel:limpar(e.responsavel || e.agente, 60).replace(/^@/, ''), criterio:limpar(e.criterio || e.aceitacao || e.validacao, 500),
+          confirmar:e.requer_confirmacao === true || e.checkpoint === true });
+      });
+      plano.riscos = [].concat(j.riscos || []).map(function(r){ return limpar(r, 300); }).filter(Boolean).slice(0, 10);
+      return plano;
+    }
+    var linhas = bruto.split('\n').map(function(l){ return l.trim(); }).filter(Boolean);
+    plano.titulo = limpar(linhas[0].replace(/^[#*\s]+|[*:\s]+$/g, ''), 100) || plano.titulo;
+    linhas.slice(1).forEach(function(l){
+      var e = /^(?:\d+[.)]|[-*])\s+(.+)$/.exec(l), titulo = e && limpar(e[1], 100);
+      if (titulo && plano.etapas.length < 20) plano.etapas.push({ titulo:titulo, descricao:limpar(e[1]), responsavel:'', criterio:'', confirmar:false });
+    });
+    if (!plano.etapas.length) plano.resumo = limpar(bruto);
+    return plano;
+  }
+  function textoPlano(plano){
+    return (plano.resumo ? 'Objetivo: ' + plano.resumo + '\n' : '') + 'Etapas:\n' +
+      plano.etapas.filter(function(e){ return e.incluir !== false; }).map(function(e, i){
+        return (i + 1) + '. ' + e.titulo + (e.responsavel ? ' (@' + e.responsavel + ')' : '') +
+          (e.descricao && e.descricao !== e.titulo ? '\n   ' + e.descricao : '') + (e.criterio ? '\n   Critério: ' + e.criterio : '');
+      }).join('\n') + (plano.riscos.length ? '\nPontos de atenção:\n- ' + plano.riscos.join('\n- ') : '');
+  }
   function limparFalaAgente(texto){
     return String(texto || '')
       .replace(/\[([^\]]+)\]\(file:[^)]*\)/g, '$1')
       .replace(/\*\*/g, '').replace(/`/g, '').trim();
   }
 
-  var api = { PLATFORMS:PLATFORMS, ROLES:ROLES, roleLabel:roleLabel, uid:uid, activeAgents:activeAgents,
+  var api = { PLATFORMS:PLATFORMS, ROLES:ROLES, semEmoji:semEmoji, roleLabel:roleLabel, uid:uid, activeAgents:activeAgents,
     agenteValido:agenteValido, restaurarAgentes:restaurarAgentes,
     deduplicarGemini:deduplicarGemini, ehPerfilOiDuplicado:ehPerfilOiDuplicado,
     OI_BLOQUEADO_IDS:OI_BLOQUEADO_IDS,
@@ -2009,7 +2085,10 @@
     MAX_ETAPAS_QUARTO:MAX_ETAPAS_QUARTO,
     temBlocoQuarto:temBlocoQuarto,
     falaSemBlocoQuarto:falaSemBlocoQuarto,
-    limparFalaAgente:limparFalaAgente };
+    limparFalaAgente:limparFalaAgente,
+    tokensDaResposta:tokensDaResposta, erroPassageiro:erroPassageiro,
+    semPlano:semPlano, pedidoGrande:pedidoGrande, instrucoesPlano:instrucoesPlano,
+    extrairPlano:extrairPlano, textoPlano:textoPlano };
   global.AgentesCore = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

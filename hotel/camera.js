@@ -1,3 +1,4 @@
+import { tocar } from './som.js';
 // Câmera de fotos do Hotel Aurora: filtros, legenda, som de obturador, download PNG e álbum local.
 const FILTROS = {
     normal: 'none',
@@ -15,20 +16,7 @@ export function ligarCamera({ motor, estado, novo, avisar, salvar, notificar, on
     const filtroSel = painel.querySelector('[name=filtro]');
     const legendaIn = painel.querySelector('[name=legenda]');
     const album = painel.querySelector('.camera-album');
-    let audioCtx = null;
     let capturada = null;
-
-    function obturador() {
-        try {
-            const Ctx = window.AudioContext || window.webkitAudioContext;
-            if (!Ctx) return;
-            audioCtx ??= new Ctx();
-            const o = audioCtx.createOscillator(), g = audioCtx.createGain(), t = audioCtx.currentTime;
-            o.type = 'square'; o.frequency.setValueAtTime(1100, t); o.frequency.exponentialRampToValueAtTime(220, t + .07);
-            g.gain.setValueAtTime(.12, t); g.gain.exponentialRampToValueAtTime(.0001, t + .08);
-            o.connect(g); g.connect(audioCtx.destination); o.start(t); o.stop(t + .09);
-        } catch { /* áudio opcional */ }
-    }
 
     function renderizarPrevia() {
         if (!capturada) return;
@@ -72,7 +60,7 @@ export function ligarCamera({ motor, estado, novo, avisar, salvar, notificar, on
     painel.querySelector('[data-cam=tirar]').onclick = () => {
         if (!capturada) capturar();
         renderizarPrevia();
-        obturador();
+        tocar('foto');
         previa.classList.remove('flash'); void previa.offsetWidth; previa.classList.add('flash');
         const mini = document.createElement('canvas');
         mini.width = 320; mini.height = 214;

@@ -7,6 +7,10 @@ import {
     entrarNoGrupo, estaBloqueado, normalizarNome, registrarDm, removerAmigo, sairDoGrupo,
 } from './motor/social.js';
 
+import { tocar } from './som.js';
+
+const SOM_DE = { dm: 'mensagem', amizade: 'convite', campainha: 'campainha', social: 'respeito', presente: 'moeda' };
+
 export function ligarSocial({ motor, eu, estado, figurino, novo, avisar, salvar, abrirPainel, entrarSala, salasPublicas, getSalaAtual, chat, onProgresso, onAbrirTroca }) {
     const vistaEl = document.querySelector('#vista-hotel');
     const vistaCanvas = vistaEl.querySelector('#vista-canvas');
@@ -23,10 +27,14 @@ export function ligarSocial({ motor, eu, estado, figurino, novo, avisar, salvar,
 
     function atualizarBadgeNotif() {
         const naoLidas = (estado.notificacoes ?? []).filter(n => !n.lida).length;
-        if (notifQtd) notifQtd.textContent = naoLidas || '';
+        if (!notifQtd) return;
+        notifQtd.textContent = naoLidas || '';
+        // O "!" do balão só aparece quando há o que ler.
+        notifQtd.previousElementSibling.src = `icones/barra/mensagens${naoLidas ? '' : '-vazio'}.png`;
     }
 
     function notificar(tipo, texto, acao = null) {
+        if (SOM_DE[tipo]) tocar(SOM_DE[tipo]);
         adicionarNotificacao(estado, { tipo, texto, acao });
         salvar();
         atualizarBadgeNotif();
@@ -140,8 +148,8 @@ export function ligarSocial({ motor, eu, estado, figurino, novo, avisar, salvar,
         const emblemasAtivos = new Set(estado.emblemas ?? []);
         const desbl = estado.emblemasDesbloqueados ?? ['AURORA'];
         const gradeEmb = novo('div', { className: 'emb-grade' }, ...desbl.map(cod => {
-            const def = EMBLEMAS.find(e => e.codigo === cod) ?? { codigo: cod, nome: cod, icone: '★', cor: '#2f7f86' };
-            const b = novo('button', { type: 'button', title: `${def.nome} (${emblemasAtivos.has(cod) ? 'ativo' : 'clique para equipar'})`, textContent: `${def.icone} ${cod}`, onclick: () => {
+            const def = EMBLEMAS.find(e => e.codigo === cod) ?? { codigo: cod, nome: cod, cor: '#2f7f86' };
+            const b = novo('button', { type: 'button', title: `${def.nome} (${emblemasAtivos.has(cod) ? 'ativo' : 'clique para equipar'})`, textContent: def.nome, onclick: () => {
                 if (emblemasAtivos.has(cod)) estado.emblemas = estado.emblemas.filter(x => x !== cod);
                 else if (estado.emblemas.length < 5) estado.emblemas.push(cod);
                 else return avisar('Você pode exibir até 5 emblemas.');
@@ -193,6 +201,9 @@ export function ligarSocial({ motor, eu, estado, figurino, novo, avisar, salvar,
                 } }),
             ),
         ));
+        const agentes = window.equipeHotel().map(a => novo('div', { className:'com-item' },
+            novo('strong', {}, '@'+a.nome+' · '+a.funcao),
+            novo('button', { type:'button', onclick:()=>parent.abrirMensageiro(a.id) }, 'DM')));
         const lista = (estado.amigos ?? []).map(a => novo('div', { className: 'com-item' },
             novo('div', {}, novo('strong', { textContent: `${estado.relacoes?.[a.nome] ? estado.relacoes[a.nome] + ' ' : ''}${a.nome}` }), novo('small', { textContent: a.lema || 'Amigo' })),
             novo('div', { className: 'acoes' },
@@ -204,8 +215,9 @@ export function ligarSocial({ motor, eu, estado, figurino, novo, avisar, salvar,
         comCorpo.replaceChildren(
             addForm,
             ...(pedidos.length ? [novo('h3', { textContent: 'Pedidos pendentes' }), ...pedidos] : []),
-            novo('h3', { textContent: `Amigos (${(estado.amigos ?? []).length})` }),
-            ...(lista.length ? lista : [novo('p', { className: 'vazio-txt', textContent: 'Nenhum amigo ainda.' })]),
+            novo('h3', { textContent: `Amigos (${lista.length + agentes.length})` }),
+            ...lista.filter((_,i)=>window.amigoOnline(estado.amigos[i].nome)), ...agentes,
+            ...lista.filter((_,i)=>!window.amigoOnline(estado.amigos[i].nome)), ...(!lista.length && !agentes.length ? [novo('p', { className: 'vazio-txt', textContent: 'Nenhum amigo ainda.' })] : []),
         );
     }
 
@@ -227,6 +239,7 @@ export function ligarSocial({ motor, eu, estado, figurino, novo, avisar, salvar,
             if (!para || !texto) return;
             conversaAtual = para;
             registrarDm(estado, para, { de: estado.nome, texto, hora: Date.now() });
+            tocar('enviada');
             salvar();
             await pedir('/mensagens', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ para, texto }) }).catch(() => {});
             renderizarMensagens();
