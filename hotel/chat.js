@@ -194,8 +194,9 @@ export function ligarChat({ motor, eu, estado, wired, novo, avisar, abrirPainel,
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ chave, modo: tipo, texto, para, x: eu.casa[0], y: eu.casa[1] }),
         }).catch(() => null);
-        const mencionarHotel = resposta?.ok && origem === conexao && !privado && texto.startsWith('@') && equipe().length ? funcaoPai('mencionarHotel') : null;
-        if (mencionarHotel) mencionarHotel(texto,getSalaAtual().id,eu.nome);
+        // v4.07: @nome/@todos ja vai pela ponte (/chat -> pedido ao
+        // aplicativo pai -> provedor -> balao). Chamar mencionarHotel
+        // aqui tambem duplicava tarefa/fila no site.
         if (resposta?.ok || origem !== conexao) return;
         if (!campo.value) campo.value = digitado;
         avisar(resposta?.status === 403 ? 'Você está silenciado nesta sala.' : resposta?.status === 429 ? 'Muitas mensagens. Aguarde alguns segundos.' : resposta?.status === 409 ? 'O destinatário saiu da sala.' : 'Não foi possível enviar. Tente novamente.');
