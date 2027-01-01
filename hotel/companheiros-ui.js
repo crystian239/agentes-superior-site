@@ -34,6 +34,12 @@ export function ligarCompanheiros({ motor, eu, estado, figurino, novo, avisar, b
             motor.avatares.push(a);
             if (tipo === 'bot') figurino.carregar(a.figura);
         }
+        if (tipo === 'bot') {
+            // Identidade do NPC para o balão sair sobre a cabeça dele.
+            a.idSessao ??= 'npc-' + reg.nome.toLowerCase();
+            a.funcao = reg.funcao || 'normal';
+            a.posto = reg.posto || [reg.x ?? a.casa[0], reg.y ?? a.casa[1]];
+        }
         if (tipo === 'pet') { a.especie = reg.especie; a.corPet = reg.cor; }
         return a;
     }
@@ -151,10 +157,26 @@ export function ligarCompanheiros({ motor, eu, estado, figurino, novo, avisar, b
     function processarFala(texto) {
         const sala = getSalaAtual();
         if (!sala) return;
+        // Atendentes da bilheteria respondem no chat do hotel: vêm
+        // até a frente do cliente atrás do balcão e orientam, sem
+        // cobrar nada (bilhete é simulado).
+        if (sala.id === 'pub-bilheteria' &&
+            /\b(bilhete|ingresso|filme|sessao|vip|pipoca|preco|quanto|comprar|vender|atendente|bilheteria)\b/i
+                .test(texto.normalize('NFD').replace(/\p{M}/gu, ''))) {
+            const b = (sala.bots ?? []).find(x => x.funcao === 'bilheteria');
+            if (b) {
+                const a = garantirAvatar(b, 'bot');
+                a.atendendoAte = Date.now() + 12000;
+                const x = Math.max(2, Math.min(12, eu.casa[0] - (eu.casa[0] % 2)));
+                if (motor.sala.apoio(x, 2) && !motor.ocupada(x, 2, a)) motor.andar(a, x, 2);
+                a.dir = 4;
+                balao('Oi! Escolha o filme num cartaz da parede e clique no balcão que eu te entrego o bilhete simulado, sem cobrança. A área VIP fica aqui do lado direito.', a);
+            }
+        }
         for (const b of sala.bots ?? []) {
             if (b.funcao !== 'garcom') continue;
             const r = respostaGarcom(texto);
-            if (r) { eu.handitem = r.itemId; eu.bebendo = 1.6; balao(`${b.nome}: ${r.resposta}`); break; }
+            if (r) { eu.handitem = r.itemId; eu.bebendo = 1.6; balao(r.resposta, garantirAvatar(b, 'bot')); break; }
         }
         for (const p of sala.mascotes ?? []) {
             if (!texto.toLowerCase().includes(p.nome.toLowerCase())) continue;
@@ -177,9 +199,25 @@ export function ligarCompanheiros({ motor, eu, estado, figurino, novo, avisar, b
             if ((proxFala.get(b) ?? 0) <= agora) {
                 proxFala.set(b, agora + (b.intervalo ?? 14) * 1000);
                 const f = proximaFalaBot(b);
-                if (f) balao(`${b.nome}: ${f}`);
+                if (f) balao(f, a);
                 // Agente de IA tem a rotina dele (ponte-mobile.js).
-                if (b.passear !== false && !a.agenteId && !a.de && !a.caminho.length && !a.seguindo) {
+                if (b.funcao === 'catraca') {
+                    if ((a.atendendoAte ?? 0) > agora) a.dir = 6;
+                    else if (!a.de && !a.caminho.length && a.posto &&
+                             (a.casa[0] !== a.posto[0] || a.casa[1] !== a.posto[1]) &&
+                             motor.sala.apoio(...a.posto) && !motor.ocupada(...a.posto, a))
+                        motor.andar(a, ...a.posto);
+                } else if (b.funcao === 'bilheteria') {
+                    // Atendente anda atrás do balcão entre as cabines e
+                    // volta ao posto; atendendo, fica de frente p/ fila.
+                    if ((a.atendendoAte ?? 0) > agora) a.dir = 4;
+                    else if (!a.de && !a.caminho.length) {
+                        const alvoX = Math.max(2, Math.min(12,
+                            (a.posto?.[0] ?? a.casa[0]) + Math.floor(Math.random() * 5) - 2));
+                        if (motor.sala.apoio(alvoX, 2) && !motor.ocupada(alvoX, 2, a))
+                            motor.andar(a, alvoX, 2);
+                    }
+                } else if (b.passear !== false && !a.agenteId && !a.de && !a.caminho.length && !a.seguindo) {
                     const [dx, dy] = [[1, 0], [-1, 0], [0, 1], [0, -1]][Math.floor(Math.random() * 4)];
                     const c = [a.casa[0] + dx, a.casa[1] + dy];
                     if (motor.sala.apoio(...c) && !motor.ocupada(...c, a)) motor.andar(a, ...c);
