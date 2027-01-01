@@ -152,9 +152,21 @@
         item = Object.assign({}, item, { id:'muse-principal' });
         if (porNome.gerente) return;
       }
-      if (porId[item.id] || porNome[chaveNome(item.nome)]) return;
+      var jaTem = porId[item.id] || porNome[chaveNome(item.nome)] ||
+        (item.aliases || []).map(function(n){
+          return porNome[chaveNome(n)]; }).filter(Boolean)[0];
+      if (jaTem) {
+        // v4.07: mesma pessoa vinda de outra fonte nao duplica; so
+        // completa o que faltava (online recente, apelidos).
+        if (item.online) jaTem.online = true;
+        (item.aliases || []).forEach(function(n){
+          porNome[chaveNome(n)] = jaTem; });
+        return;
+      }
       if (item.online === undefined) item.online = true;
       porId[item.id] = item; porNome[chaveNome(item.nome)] = item;
+      (item.aliases || []).forEach(function(n){
+        porNome[chaveNome(n)] = item; });
       if (ehGerente) porNome.gerente = item;
       saida.push(item);
     }
@@ -164,7 +176,8 @@
         funcao:roleLabel(a.role), cor:a.color || '#2e9e4f',
         sexo:a.sexo === 'menina' ? 'menina' : 'menino',
         cabelo:a.cabelo || '', figura:figuraAgenteCadastrado(a),
-        plataforma:a.platform || '', origem:'cadastro' });
+        plataforma:a.platform || '', origem:'cadastro',
+        aliases:a.aliases || [] });
     });
     (participantes || []).forEach(function(p){
       if (!p || !p.agente_id || p.agente_id === 'dono' ||
@@ -182,7 +195,8 @@
         cor:base.color || '#2e9e4f',
         sexo:base.sexo === 'menina' ? 'menina' : 'menino',
         cabelo:base.cabelo || '', figura:figuraAgenteCadastrado(base),
-        plataforma:base.platform || '', origem:'sala' });
+        plataforma:base.platform || '', origem:'sala',
+        aliases:base.aliases || [] });
     });
     // v4.03: presenca ativa da Sala tambem e cadastro real. Sem isto,
     // Gerente/Testador presentes na Sala nao viravam boneco quando o
@@ -222,7 +236,8 @@
         sexo:base.sexo === 'menina' ? 'menina' : 'menino',
         cabelo:base.cabelo || '', figura:figuraAgenteCadastrado(base),
         plataforma:base.platform || '', origem:'presenca-sala',
-        online:online, vistoEm:visto || null });
+        online:online, vistoEm:visto || null,
+        aliases:base.aliases || [] });
     });
     return saida;
   }
@@ -327,6 +342,146 @@
     return { mudou:antigos.length > 0 || candidatos.length > 1,
       canonico:'muse-principal', antigos:antigos,
       agente:principal };
+  }
+  // v4.07: duplicados em geral (relato 01/01 02:40). O mesmo agente
+  // voltava com identificadores diferentes (cadastro local, copia de
+  // seguranca restaurada por uniao, presenca da Sala com id curto) e
+  // aparecia duas vezes no aplicativo e no Hotel. Identidade unica:
+  // mesmo nome (ou apelido registrado) e mesma funcao viram UM
+  // cadastro; fila, apelidos e historico (mensagens, tarefas, mural,
+  // diario, presenca, participantes) passam para ele, nada e apagado.
+  function deduplicarIdentidadesAgentes(dados){
+    dados = dados || {};
+    var agents = dados.agents || [];
+    function chave(v){
+      return String(v || '').trim().toLowerCase()
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .replace(/\s+/g, ' ');
+    }
+    function funcaoDe(a){
+      var f = chave(roleLabel(a && a.role));
+      return (f === 'personalizada' || f === 'agente') ? '' : f;
+    }
+    function nomesDe(a){
+      var nomes = [chave(a && a.name)];
+      ((a && a.aliases) || []).forEach(function(n){ nomes.push(chave(n)); });
+      return nomes.filter(Boolean);
+    }
+    // Agrupa por nome/apelido compativel; funcao diferente de verdade
+    // (ex.: dois "Ana", uma Visual e outra Revisora) nao mistura.
+    var grupos = [];
+    agents.forEach(function(a){
+      if (!a || !a.id || !a.name) { grupos.push([a]); return; }
+      var grupo = grupos.find(function(g){
+        return g.some(function(b){
+          if (!b || !b.name) return false;
+          var mesmoNome = nomesDe(a).some(function(n){
+            return nomesDe(b).indexOf(n) >= 0; });
+          if (!mesmoNome) return false;
+          var fa = funcaoDe(a), fb = funcaoDe(b);
+          return !fa || !fb || fa === fb;
+        });
+      });
+      if (grupo) grupo.push(a); else grupos.push([a]);
+    });
+    var mapa = {}, removidos = [], mantidos = [];
+    function pontos(a){
+      var slug = chave(a.name).replace(/[^a-z0-9]+/g, '-');
+      return (agenteCadastrado(a) ? 8 : 0) +
+        (String(a.id) === slug ? 4 : 0) +
+        (a.status !== 'pausado' ? 2 : 0) +
+        ((a.fila || []).length ? 1 : 0);
+    }
+    grupos.forEach(function(grupo){
+      var validos = grupo.filter(function(a){ return a && a.id; });
+      if (validos.length <= 1) {
+        if (validos[0]) mantidos.push(validos[0]);
+        return;
+      }
+      var ordenados = validos.slice().sort(function(a, b){
+        return pontos(b) - pontos(a) ||
+          (b.lastActive || 0) - (a.lastActive || 0);
+      });
+      var principal = ordenados[0];
+      var aliases = {}, antigos = [];
+      ordenados.forEach(function(a){
+        if (a.name) aliases[a.name] = true;
+        (a.aliases || []).forEach(function(n){ aliases[n] = true; });
+        (a.identidadesAntigas || []).forEach(function(id){
+          if (String(id) !== String(principal.id)) antigos.push(String(id));
+        });
+        if (a === principal) return;
+        antigos.push(String(a.id));
+        mapa[String(a.id)] = String(principal.id);
+        removidos.push({ id:String(a.id), name:a.name });
+        Object.keys(a).forEach(function(k){
+          if (principal[k] === undefined || principal[k] === '' ||
+              principal[k] === null) principal[k] = a[k];
+        });
+        if (Array.isArray(a.fila) && a.fila.length) {
+          var vistos = {};
+          principal.fila = (principal.fila || []).concat(a.fila)
+            .filter(function(item){
+              var k = item && (item.id ||
+                (item.texto + '|' + (item.criado || '')));
+              if (!k || vistos[k]) return false;
+              vistos[k] = true; return true;
+            });
+        }
+        if (a.status !== 'pausado') principal.status = 'ativo';
+        if ((a.lastActive || 0) > (principal.lastActive || 0))
+          principal.lastActive = a.lastActive;
+        if (agenteCadastrado(a)) {
+          principal.example = false; principal.cadastrado = true;
+          if (principal.origem === 'exemplo' ||
+              principal.origem === 'ponte-automatica')
+            principal.origem = 'cadastro';
+        }
+      });
+      principal.aliases = Object.keys(aliases);
+      principal.identidadesAntigas = Array.from(new Set(
+        (principal.identidadesAntigas || []).concat(antigos)
+          .filter(function(id){ return id !== String(principal.id); })));
+      mantidos.push(principal);
+    });
+    if (!removidos.length)
+      return { mudou:false, mapa:{}, removidosDetalhe:[],
+        agents:agents };
+    dados.agents = mantidos;
+    function remapear(lista, campo){
+      (lista || []).forEach(function(item){
+        if (item && mapa[String(item[campo])])
+          item[campo] = mapa[String(item[campo])];
+      });
+    }
+    remapear(dados.messages, 'agentId');
+    remapear(dados.tasks, 'agentId');
+    remapear(dados.board, 'agentId');
+    remapear(dados.diario, 'agentId');
+    if (dados.presence) {
+      Object.keys(mapa).forEach(function(antigo){
+        var novo = mapa[antigo];
+        var velha = dados.presence[antigo];
+        if (velha) {
+          var atual = dados.presence[novo];
+          if (!atual || presenceTime(velha) > presenceTime(atual))
+            dados.presence[novo] = Object.assign({}, velha,
+              { agente_id:novo });
+          delete dados.presence[antigo];
+        }
+      });
+    }
+    if (Array.isArray(dados.participantes)) {
+      var vistosP = {};
+      dados.participantes = dados.participantes.filter(function(p){
+        if (!p) return false;
+        if (mapa[String(p.agente_id)]) p.agente_id = mapa[String(p.agente_id)];
+        if (vistosP[p.agente_id]) return false;
+        vistosP[p.agente_id] = true; return true;
+      });
+    }
+    return { mudou:true, mapa:mapa, removidosDetalhe:removidos,
+      agents:mantidos };
   }
   function seedAgents(){
     var base = [
@@ -1772,6 +1927,7 @@
     var f = (fila || []).slice();
     var it = { id:item.id || uid(), texto:String(item.texto || ''),
       tipo:item.tipo || 'mensagem', direta:!!item.direta, promptPronto:item.promptPronto, pedidoOriginal:item.pedidoOriginal, hotel:item.hotel, sala:item.sala,
+      hotelPedidoId:item.hotelPedidoId || null,
       forcado:!!item.forcado, criado:item.criado || Date.now() };
     if (it.forcado) f.unshift(it); else f.push(it);
     return { fila:f, item:it, posicao:f.indexOf(it) + 1 };
@@ -2170,6 +2326,7 @@
     agenteCadastrado:agenteCadastrado, agentesCadastrados:agentesCadastrados,
     figuraAgenteCadastrado:figuraAgenteCadastrado, agentesParaHotel:agentesParaHotel,
     unificarIdentidadeGerente:unificarIdentidadeGerente,
+    deduplicarIdentidadesAgentes:deduplicarIdentidadesAgentes,
     genTeamCode:genTeamCode, genCredential:genCredential,
     papelForRole:papelForRole, buildBadge:buildBadge,
     PRESENCE_FRESH_MS:PRESENCE_FRESH_MS,
