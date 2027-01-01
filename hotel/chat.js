@@ -42,6 +42,14 @@ export function lerFala(digitado, presentes) {
 
 export function ligarChat({ motor, eu, estado, wired, novo, avisar, abrirPainel, agir, recolherTudo, getSalaAtual, getToken, onPessoas, onAvatar, onSalaEvento, onContaMudou, onWiredSync, onTroca, onCampainha, onInteracao, onDm, onAmizade, onModeracao, onPresente, onFalaLocal }) {
     const $ = s => document.querySelector(s), campo = $('#fala input');
+    // Ambiente celular: no APK o pai e de outra origem (file:// x
+    // https://hotel.local) e ler parent.comandoEquipe lanca
+    // SecurityError -- a fala morria antes de enviar e o texto
+    // ficava no campo (relato 01/01 02:24, botao enviar). So chama
+    // funcao do pai se der para ler; senao a fala segue normal e o
+    // pedido ao agente executa na ponte, como ja era na v4.05.
+    const funcaoPai = nome => { try { return typeof parent[nome] === 'function' ? parent[nome] : null; } catch { return null; } };
+    const equipe = () => { try { return window.equipeHotel?.() || []; } catch { return []; } };
     const mensagens = $('#mensagens'), baloes = $('#baloes'), historicos = new WeakMap();
     let conexao, chave, id, historico, presentes = [];
     const mostrar = () => { mensagens.scrollTop = mensagens.scrollHeight; };
@@ -150,7 +158,7 @@ export function ligarChat({ motor, eu, estado, wired, novo, avisar, abrirPainel,
     campo.oninput = () => {
         campo.maxLength = AGENTE.test(campo.value) ? 1014 : 120 + lerFala(campo.value, presentes).prefixo;
         const prefixo = campo.value.match(/^@([^@]*)$/)?.[1]?.toLowerCase();
-        const nomes = ['todos', ...window.equipeHotel().map(a => a.nome), ...presentes.map(p => p.nome)];
+        const nomes = ['todos', ...equipe().map(a => a.nome), ...presentes.map(p => p.nome)];
         $('#mencoes').replaceChildren(...(prefixo == null ? [] : [...new Set(nomes)]
             .filter(n => n.toLowerCase().startsWith(prefixo)).map(n => new Option('', '@'+n+' '))));
     };
@@ -160,9 +168,8 @@ export function ligarChat({ motor, eu, estado, wired, novo, avisar, abrirPainel,
         const tipo = gritar && lida.modo === 'falar' ? 'gritar' : lida.modo;
         if (lida.modo === 'sussurrar' && !lida.para) return avisar('Ninguém com esse nome na sala. Escreva :sussurrar nome mensagem.');
         if (!texto) return;
-        // Ambiente celular: no APK o pai e de outra origem e
-        // parent.comandoEquipe nao existe; sem a guarda a fala morria.
-        if (!lida.prefixo && window.equipeHotel().length && typeof parent.comandoEquipe === 'function' && parent.comandoEquipe(texto)) { campo.value = ''; return; }
+        const comandoEquipe = !lida.prefixo && equipe().length ? funcaoPai('comandoEquipe') : null;
+        if (comandoEquipe && comandoEquipe(texto)) { campo.value = ''; return; }
         const ordem = !lida.prefixo && texto.match(AGENTE);
         if (ordem) return pedirAoAgente(ordem[1].toLowerCase(), texto.slice(ordem[0].length).trim());
         const acao = !lida.prefixo && comando(texto);
@@ -187,15 +194,18 @@ export function ligarChat({ motor, eu, estado, wired, novo, avisar, abrirPainel,
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ chave, modo: tipo, texto, para, x: eu.casa[0], y: eu.casa[1] }),
         }).catch(() => null);
-        if (resposta?.ok && origem === conexao && !privado && texto.startsWith('@') && window.equipeHotel().length && typeof parent.mencionarHotel === 'function')
-            parent.mencionarHotel(texto,getSalaAtual().id,eu.nome);
+        const mencionarHotel = resposta?.ok && origem === conexao && !privado && texto.startsWith('@') && equipe().length ? funcaoPai('mencionarHotel') : null;
+        if (mencionarHotel) mencionarHotel(texto,getSalaAtual().id,eu.nome);
         if (resposta?.ok || origem !== conexao) return;
         if (!campo.value) campo.value = digitado;
         avisar(resposta?.status === 403 ? 'Você está silenciado nesta sala.' : resposta?.status === 429 ? 'Muitas mensagens. Aguarde alguns segundos.' : resposta?.status === 409 ? 'O destinatário saiu da sala.' : 'Não foi possível enviar. Tente novamente.');
     }
     $('#fala').onsubmit = e => { e.preventDefault(); falar(); };
     campo.onkeydown = e => {
-        if (e.key === 'Enter' && e.shiftKey && !e.isComposing) { e.preventDefault(); falar(true); }
+        // Enter do teclado do celular envia na hora (com datalist
+        // alguns teclados nao disparam o submit do formulario).
+        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); falar(); }
+        else if (e.key === 'Enter' && e.shiftKey && !e.isComposing) { e.preventDefault(); falar(true); }
         // Apagar logo depois de ":sussurrar nome " tira o comando inteiro.
         else if (e.key === 'Backspace' && campo.selectionStart === campo.value.length && campo.value.endsWith(' ') && lerFala(campo.value, presentes).prefixo === campo.value.length) { e.preventDefault(); campo.value = ''; }
     };
