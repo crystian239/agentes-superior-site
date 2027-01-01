@@ -2212,6 +2212,14 @@
   try {
     agentesChamados = JSON.parse(localStorage.getItem(
       'hotel-agentes-chamados') || 'null') || {};
+    // v4.03: chamado antigo gravado como falso escondia para sempre
+    // agentes cadastrados/presentes (so Programador aparecia). Uma
+    // vez, todos os ativos voltam a ser chamados; Sumir manual depois
+    // desta versao continua valendo.
+    if (!localStorage.getItem('hotel-agentes-chamados-v403')) {
+      agentesChamados = {};
+      localStorage.setItem('hotel-agentes-chamados-v403', '1');
+    }
   } catch (e) { agentesChamados = {}; }
   var registroAgentes = [];
   try {
@@ -4031,9 +4039,15 @@
   // Troca de quarto: o jogo recria motor.avatares so com o dono;
   // quem estava chamado volta a entrar, sem anunciar de novo.
   pedirCadastroAgentes();
+  var ciclosCadastro = 0;
   setInterval(function () {
     montarUiAgentes();
-    if (!cadastroAgentesRecebido) pedirCadastroAgentes();
+    // Cadastro/presenca da Sala muda fora do Hotel: pede de novo a
+    // cada ~5s para aparelho/site nao ficarem com lista velha.
+    if (!cadastroAgentesRecebido || ++ciclosCadastro >= 6) {
+      ciclosCadastro = 0;
+      pedirCadastroAgentes();
+    }
     var m = motorQuarto();
     if (!m) return;
     if (m.sala !== salaMotorVista) {
@@ -4043,12 +4057,15 @@
         if (m.avatares.indexOf(agentesPresentes[id]) < 0)
           delete agentesPresentes[id];
       });
-      AGENTES_QUARTO.forEach(function (ag) {
-        if (agentesChamados[ag.id] && !agentesPresentes[ag.id])
-          chamarAgente(ag.id, { silencioso: true });
-      });
       atualizarPainelAgentes();
     }
+    // Todos os cadastrados ativos chamados nascem; se um falhou por
+    // casa ocupada/motor ainda abrindo, tenta de novo sem trocar de
+    // quarto. Sumir manual grava falso e nao e desfeito aqui.
+    AGENTES_QUARTO.forEach(function (ag) {
+      if (agentesChamados[ag.id] && !agentesPresentes[ag.id])
+        chamarAgente(ag.id, { silencioso: true });
+    });
     lembrarLugares(m);
     cuidarAgentesFora(m);
     contarMeusAgentes();
