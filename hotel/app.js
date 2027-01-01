@@ -1409,7 +1409,16 @@ function atualizarEquipe(){
     $('#livre').textContent = saldo == null ? 'Liberdade' : 'Parar · saldo '+saldo;
     $('#livre').disabled = !ehDonoSala();
     const amigos = (estado.amigos || []).filter(a=>window.amigoOnline(a.nome));
-    const pessoas = [...amigos, ...window.equipeHotel()];
+    // v4.07: agente cadastrado que tambem e amigo online nao duplica
+    // na barra (mesmo nome, uma vaga so; fica a do agente).
+    const equipeBarra = window.equipeHotel();
+    const nomesEquipe = new Set(equipeBarra.map(a =>
+        String(a.nome || '').trim().toLowerCase()
+          .normalize('NFD').replace(/[\u0300-\u036f]/g, '')));
+    const pessoas = [...amigos.filter(a => !nomesEquipe.has(
+        String(a.nome || '').trim().toLowerCase()
+          .normalize('NFD').replace(/[\u0300-\u036f]/g, ''))),
+      ...equipeBarra];
     const vagas = Math.max(0,Math.min(3,Math.floor((innerWidth-850)/112)));
     primeiraVaga = Math.max(0,Math.min(primeiraVaga,pessoas.length-vagas));
     const assinatura = JSON.stringify([pessoas,vagas,primeiraVaga]);
