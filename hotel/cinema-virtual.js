@@ -59,8 +59,8 @@
   /* ---------- tela ---------- */
   var estilo = document.createElement('style');
   estilo.textContent =
-    '#cinema-virtual-abrir{position:fixed;bottom:64px;left:50%;transform:translateX(-50%);' +
-    'z-index:61;font-family:system-ui,sans-serif;font-weight:900;font-size:13px;cursor:pointer;' +
+    '#cinema-virtual-abrir{position:fixed;bottom:64px;left:12px;' +
+    'z-index:95;font-family:system-ui,sans-serif;font-weight:900;font-size:13px;cursor:pointer;' +
     'color:#fff7e0;background:#571f2e;border:2px solid #ffe9a8;border-radius:999px;' +
     'padding:9px 16px;box-shadow:0 8px 24px rgba(0,0,0,.55)}' +
     '#cinema-virtual-abrir[hidden]{display:none}' +
@@ -118,7 +118,7 @@
   abrirBtn.id = 'cinema-virtual-abrir';
   abrirBtn.type = 'button';
   abrirBtn.hidden = true;
-  abrirBtn.textContent = '🍿 Sala de Cinema Virtual';
+  abrirBtn.textContent = '▶ Assistir — Sala de Cinema Virtual';
 
   var catalogo = document.createElement('section');
   catalogo.id = 'cinema-virtual';
@@ -385,7 +385,19 @@
   });
 
   /* ---------- só na Bilheteria e no Cinema Aurora ---------- */
+  function botaoNoTelao() {
+    var controles = document.querySelector('#telao-cinema .topo');
+    if (!controles || document.getElementById('cinema-virtual-telao')) return;
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.id = 'cinema-virtual-telao';
+    b.textContent = '🍿 Assistir';
+    b.title = 'Assistir na Sala de Cinema Virtual';
+    b.addEventListener('click', abrirCatalogo);
+    controles.insertBefore(b, controles.lastElementChild);
+  }
   function conferirSala() {
+    botaoNoTelao();
     var titulo = document.querySelector('#titulo strong');
     var nome = titulo ? titulo.textContent.trim() : '';
     var dentro = nome === 'Cinema Aurora' || nome === 'Bilheteria do Cinema';
