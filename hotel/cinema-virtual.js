@@ -1,0 +1,343 @@
+/* Sala de Cinema Virtual do Cinema Aurora / Bilheteria.
+   Catálogo de vídeos de demonstração gratuitos e open-source
+   (Blender Foundation), com cards na bilheteria, busca por
+   título e sessão em tela cheia num iframe.
+   Para trocar a fonte depois, basta preencher CATALOG_API_URL
+   com o endereço de um JSON próprio no formato
+   { "items": [ { id, type, title, year, rating, poster,
+   cinema_url_clean } ] } — sem endereço, usa o catálogo de
+   demonstração abaixo. PLAYER_URL_PADRAO é o padrão da URL do
+   player: {cinema_url_clean}, {id} e {type} são trocados
+   pelos dados do item escolhido.
+   Minimizar a sessão não para o vídeo: ele segue tocando e o
+   botão "Abrir sessão" traz a tela de volta. Sair da sessão
+   limpa o iframe (about:blank) e fecha o player. Sair do
+   Cinema/Bilheteria também encerra, para o som não vazar. */
+(function () {
+  'use strict';
+  if (window.__cinemaVirtualAurora) return;
+  window.__cinemaVirtualAurora = true;
+
+  /* ===== Configuração (trocar aqui) ===== */
+  var CATALOG_API_URL = ''; // ex.: 'https://meu-projeto.exemplo/api/catalogo.json'
+  var PLAYER_URL_PADRAO = '{cinema_url_clean}';
+
+  var CATALOGO_DEMO = {
+    items: [
+      { id: 1, type: 'movie', title: 'Big Buck Bunny', year: '2008', rating: 8.2,
+        poster: 'https://upload.wikimedia.org/wikipedia/commons/c/c5/Big_buck_bunny_poster_big.jpg',
+        cinema_url_clean: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4' },
+      { id: 2, type: 'movie', title: 'Sintel', year: '2010', rating: 8.5,
+        poster: 'https://upload.wikimedia.org/wikipedia/commons/8/8f/Sintel_poster.jpg',
+        cinema_url_clean: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4' },
+      { id: 3, type: 'movie', title: 'Tears of Steel', year: '2012', rating: 7.8,
+        poster: 'https://upload.wikimedia.org/wikipedia/commons/7/70/Tears_of_Steel_poster.jpg',
+        cinema_url_clean: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4' }
+    ]
+  };
+
+  var itens = CATALOGO_DEMO.items.slice();
+  var fonte = 'demonstração Blender';
+  var atual = null;          // item da sessão aberta
+  var sessaoAberta = false, sessaoMinimizada = false;
+  var catalogoAberto = false;
+  var ultimoEvento = '';     // último postMessage do player
+  var salaAtual = '';        // 'Cinema Aurora' | 'Bilheteria do Cinema' | ''
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function urlPlayer(item) {
+    return PLAYER_URL_PADRAO
+      .replace('{cinema_url_clean}', item.cinema_url_clean || '')
+      .replace('{id}', encodeURIComponent(item.id))
+      .replace('{type}', encodeURIComponent(item.type || 'movie'));
+  }
+
+  /* ---------- tela ---------- */
+  var estilo = document.createElement('style');
+  estilo.textContent =
+    '#cinema-virtual-abrir{position:fixed;bottom:64px;left:50%;transform:translateX(-50%);' +
+    'z-index:61;font-family:system-ui,sans-serif;font-weight:900;font-size:13px;cursor:pointer;' +
+    'color:#fff7e0;background:#571f2e;border:2px solid #ffe9a8;border-radius:999px;' +
+    'padding:9px 16px;box-shadow:0 8px 24px rgba(0,0,0,.55)}' +
+    '#cinema-virtual-abrir[hidden]{display:none}' +
+    '#cinema-virtual{position:fixed;inset:0;z-index:80;display:flex;align-items:center;' +
+    'justify-content:center;background:rgba(10,4,14,.72);font-family:system-ui,sans-serif}' +
+    '#cinema-virtual[hidden]{display:none}' +
+    '#cinema-virtual .cv-painel{width:min(680px,94vw);max-height:92dvh;overflow:auto;' +
+    'background:#160a18;border:3px solid #571f2e;border-radius:16px;color:#fff7e0;' +
+    'box-shadow:0 18px 54px rgba(0,0,0,.7);padding:12px}' +
+    '#cinema-virtual .cv-topo{display:flex;align-items:center;gap:8px}' +
+    '#cinema-virtual .cv-topo h2{flex:1;margin:0;font-size:17px}' +
+    '#cinema-virtual button{font-family:inherit;font-weight:800;border-radius:9px;' +
+    'border:2px solid rgba(255,233,168,.35);background:#2a1430;color:#ffe9a8;' +
+    'cursor:pointer;min-height:38px;padding:6px 12px;font-size:13px}' +
+    '#cinema-virtual .cv-busca{width:100%;box-sizing:border-box;margin:10px 0;padding:10px 12px;' +
+    'border-radius:10px;border:2px solid rgba(255,233,168,.35);background:#241026;' +
+    'color:#fff7e0;font-size:14px;font-family:inherit}' +
+    '#cinema-virtual .cv-grade{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}' +
+    '#cinema-virtual .cv-card{background:#241026;border:2px solid rgba(255,233,168,.25);' +
+    'border-radius:12px;overflow:hidden;text-align:left;padding:0;color:#fff7e0;width:100%}' +
+    '#cinema-virtual .cv-card img{width:100%;aspect-ratio:2/3;object-fit:cover;display:block;background:#000}' +
+    '#cinema-virtual .cv-card .cv-info{padding:8px}' +
+    '#cinema-virtual .cv-card b{display:block;font-size:13.5px;line-height:1.25}' +
+    '#cinema-virtual .cv-card small{color:#ffe9a8;font-size:12px}' +
+    '#cinema-virtual .cv-card .cv-assistir{display:block;margin-top:7px;text-align:center;' +
+    'background:#1d6b2a;border:2px solid #a6f750;border-radius:8px;padding:6px;font-weight:900}' +
+    '#cinema-virtual .cv-rodape{margin-top:10px;font-size:11px;color:#cbbfa5}' +
+    '#cinema-virtual .cv-vazio{padding:18px;text-align:center;color:#ffe9a8}' +
+    '#sessao-cinema{position:fixed;inset:0;z-index:90;background:#000;' +
+    'font-family:system-ui,sans-serif;color:#fff7e0;display:flex;flex-direction:column}' +
+    '#sessao-cinema[hidden]{display:none}' +
+    '#sessao-cinema .cv-barra{display:flex;align-items:center;gap:6px;padding:7px 9px;' +
+    'background:linear-gradient(#571f2e,#3a1220);font-weight:800;font-size:13px}' +
+    '#sessao-cinema .cv-barra .cv-nome{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+    '#sessao-cinema button{font-family:inherit;font-weight:800;border-radius:9px;' +
+    'border:2px solid rgba(255,233,168,.35);background:#2a1430;color:#ffe9a8;' +
+    'cursor:pointer;min-height:38px;padding:6px 11px;font-size:12.5px;flex:none}' +
+    '#sessao-cinema .sair{background:#7a1f1f;border-color:#ffb3a8;color:#fff}' +
+    '#sessao-cinema iframe{flex:1;width:100%;border:0;background:#000}' +
+    '#sessao-cinema-abrir{position:fixed;bottom:64px;left:50%;transform:translateX(-50%);z-index:91;' +
+    'font-family:system-ui,sans-serif;font-weight:900;font-size:13px;cursor:pointer;color:#fff7e0;' +
+    'background:#1d6b2a;border:2px solid #a6f750;border-radius:999px;padding:9px 16px;' +
+    'box-shadow:0 8px 24px rgba(0,0,0,.55)}' +
+    '#sessao-cinema-abrir[hidden]{display:none}' +
+    '@media (max-height:500px){#cinema-virtual-abrir{bottom:60px}' +
+    '#cinema-virtual .cv-grade{grid-template-columns:repeat(auto-fill,minmax(118px,1fr))}' +
+    '#cinema-virtual .cv-card img{aspect-ratio:16/10}}';
+  (document.head || document.documentElement).appendChild(estilo);
+
+  var abrirBtn = document.createElement('button');
+  abrirBtn.id = 'cinema-virtual-abrir';
+  abrirBtn.type = 'button';
+  abrirBtn.hidden = true;
+  abrirBtn.textContent = '🍿 Sala de Cinema Virtual';
+
+  var catalogo = document.createElement('section');
+  catalogo.id = 'cinema-virtual';
+  catalogo.hidden = true;
+  catalogo.setAttribute('aria-label', 'Sala de Cinema Virtual');
+  catalogo.innerHTML =
+    '<div class="cv-painel"><div class="cv-topo"><h2>🍿 Sala de Cinema Virtual</h2>' +
+    '<button type="button" data-cv="fechar-catalogo">Fechar</button></div>' +
+    '<input class="cv-busca" type="search" placeholder="Buscar filme pelo título…" ' +
+    'aria-label="Buscar filme pelo título">' +
+    '<div class="cv-grade"></div>' +
+    '<div class="cv-rodape"></div></div>';
+
+  var sessao = document.createElement('section');
+  sessao.id = 'sessao-cinema';
+  sessao.hidden = true;
+  sessao.setAttribute('aria-label', 'Sessão de cinema');
+  sessao.innerHTML =
+    '<div class="cv-barra"><span aria-hidden="true">🎬</span><span class="cv-nome"></span>' +
+    '<button type="button" data-cv="trocar">🔀 Trocar vídeo</button>' +
+    '<button type="button" data-cv="minimizar" title="Minimizar a sessão" ' +
+    'aria-label="Minimizar a sessão">– Minimizar</button>' +
+    '<button type="button" data-cv="sair" class="sair">Sair da Sessão</button></div>' +
+    '<iframe id="sessao-cinema-player" title="Player da sessão de cinema" ' +
+    'allow="autoplay; encrypted-media; gyroscope; picture-in-picture; fullscreen" ' +
+    'referrerpolicy="no-referrer-when-downgrade" allowfullscreen ' +
+    'style="width:100%;height:100%;border:0;background:#000"></iframe>';
+
+  var reabrirBtn = document.createElement('button');
+  reabrirBtn.id = 'sessao-cinema-abrir';
+  reabrirBtn.type = 'button';
+  reabrirBtn.hidden = true;
+  reabrirBtn.textContent = '🎬 Abrir sessão';
+
+  function montar() {
+    if (!document.body) return;
+    [abrirBtn, catalogo, sessao, reabrirBtn].forEach(function (el) {
+      if (!el.isConnected) document.body.appendChild(el);
+    });
+  }
+  function player() { return document.getElementById('sessao-cinema-player'); }
+
+  /* ---------- catálogo ---------- */
+  function desenharCatalogo() {
+    var busca = catalogo.querySelector('.cv-busca').value.trim().toLowerCase();
+    var grade = catalogo.querySelector('.cv-grade');
+    var visiveis = itens.filter(function (item) {
+      return !busca || String(item.title || '').toLowerCase().indexOf(busca) >= 0;
+    });
+    grade.innerHTML = visiveis.length ? visiveis.map(function (item) {
+      return '<button type="button" class="cv-card" data-cv-filme="' + esc(item.id) + '">' +
+        (item.poster ? '<img src="' + esc(item.poster) + '" alt="Cartaz de ' +
+          esc(item.title) + '" loading="lazy">' : '') +
+        '<span class="cv-info"><b>' + esc(item.title) + '</b>' +
+        '<small>' + esc(item.year) +
+        (item.rating != null ? ' · ⭐ ' + esc(item.rating) : '') + '</small>' +
+        '<span class="cv-assistir">▶ Assistir</span></span></button>';
+    }).join('') : '<div class="cv-vazio">Nenhum filme com esse nome no catálogo.</div>';
+    catalogo.querySelector('.cv-rodape').textContent =
+      'Catálogo: ' + fonte + ' · ' + visiveis.length + ' de ' + itens.length +
+      ' vídeo(s). Vídeos de demonstração gratuitos/open-source (Blender Foundation).';
+  }
+  function carregarCatalogo() {
+    if (!CATALOG_API_URL || !window.fetch) { desenharCatalogo(); return; }
+    fetch(CATALOG_API_URL).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    }).then(function (data) {
+      if (data && Array.isArray(data.items) && data.items.length) {
+        itens = data.items;
+        fonte = 'API própria';
+      }
+      desenharCatalogo();
+    }).catch(function () {
+      fonte = 'demonstração Blender (a API não respondeu)';
+      desenharCatalogo();
+    });
+  }
+  function abrirCatalogo() {
+    montar();
+    catalogoAberto = true;
+    catalogo.hidden = false;
+    desenharCatalogo();
+    carregarCatalogo();
+  }
+  function fecharCatalogo() {
+    catalogoAberto = false;
+    catalogo.hidden = true;
+  }
+
+  /* ---------- sessão ---------- */
+  /* Pausa o telão de trailers para não tocar dois áudios juntos;
+     o trailer continua minimizado na tela do jogo. */
+  function pausarTrailers() {
+    var pausar = document.querySelector('[data-telao="pausar-tocar"]');
+    if (pausar && pausar.textContent.indexOf('Pausar') >= 0) pausar.click();
+    var minimizar = document.querySelector('[data-telao="fechar"]');
+    var telao = document.getElementById('telao-cinema');
+    if (minimizar && telao && !telao.hidden) minimizar.click();
+  }
+  function assistir(item) {
+    if (!item) return;
+    montar();
+    pausarTrailers();
+    atual = item;
+    sessaoAberta = true;
+    sessaoMinimizada = false;
+    fecharCatalogo();
+    sessao.querySelector('.cv-nome').textContent =
+      'Passando agora: ' + item.title + (item.year ? ' (' + item.year + ')' : '');
+    sessao.hidden = false;
+    reabrirBtn.hidden = true;
+    var iframe = player();
+    /* Troca de vídeo sem recarregar a página: avisa o player
+       por postMessage e aponta o iframe para o novo vídeo. */
+    try {
+      if (iframe.contentWindow)
+        iframe.contentWindow.postMessage(
+          { action: 'play', id: item.id, type: item.type || 'movie', hud: 0 }, '*');
+    } catch (e) {}
+    iframe.src = urlPlayer(item);
+  }
+  function sairDaSessao() {
+    var iframe = player();
+    if (iframe) iframe.src = 'about:blank';
+    sessaoAberta = false;
+    sessaoMinimizada = false;
+    atual = null;
+    sessao.hidden = true;
+    reabrirBtn.hidden = true;
+  }
+  function minimizarSessao() {
+    if (!sessaoAberta) return;
+    sessaoMinimizada = true; // minimizar não para: o vídeo segue tocando
+    sessao.hidden = true;
+    reabrirBtn.hidden = false;
+    reabrirBtn.textContent = '🎬 Abrir sessão' +
+      (atual ? ': ' + atual.title : '');
+  }
+
+  /* Eventos do player (ready/loaded/error) via postMessage. */
+  window.addEventListener('message', function (event) {
+    if (!event.data || event.data.source !== 'cinema-virtual') return;
+    ultimoEvento = String(event.data.event || '');
+    if (ultimoEvento === 'error' && atual)
+      sessao.querySelector('.cv-nome').textContent =
+        '📡 Este vídeo não abriu aqui — toque em Trocar vídeo ou Sair da Sessão';
+  });
+
+  abrirBtn.addEventListener('click', abrirCatalogo);
+  reabrirBtn.addEventListener('click', function () {
+    sessaoMinimizada = false;
+    reabrirBtn.hidden = true;
+    sessao.hidden = false;
+  });
+  catalogo.querySelector('.cv-busca').addEventListener('input', desenharCatalogo);
+  catalogo.addEventListener('click', function (ev) {
+    if (ev.target === catalogo) { fecharCatalogo(); return; }
+    var fechar = ev.target.closest ? ev.target.closest('[data-cv="fechar-catalogo"]') : null;
+    if (fechar) { fecharCatalogo(); return; }
+    var card = ev.target.closest ? ev.target.closest('[data-cv-filme]') : null;
+    if (!card) return;
+    var item = itens.find(function (i) { return String(i.id) === card.dataset.cvFilme; });
+    assistir(item);
+  });
+  sessao.addEventListener('click', function (ev) {
+    var b = ev.target.closest ? ev.target.closest('[data-cv]') : null;
+    if (!b) return;
+    if (b.dataset.cv === 'sair') sairDaSessao();
+    else if (b.dataset.cv === 'minimizar') minimizarSessao();
+    else if (b.dataset.cv === 'trocar') abrirCatalogo();
+  });
+
+  /* ---------- só na Bilheteria e no Cinema Aurora ---------- */
+  function conferirSala() {
+    var titulo = document.querySelector('#titulo strong');
+    var nome = titulo ? titulo.textContent.trim() : '';
+    var dentro = nome === 'Cinema Aurora' || nome === 'Bilheteria do Cinema';
+    if (dentro) montar();
+    if (nome === salaAtual) {
+      abrirBtn.hidden = !dentro || sessaoAberta || catalogoAberto;
+      return;
+    }
+    salaAtual = nome;
+    if (dentro) {
+      abrirBtn.hidden = sessaoAberta;
+    } else {
+      abrirBtn.hidden = true;
+      fecharCatalogo();
+      if (sessaoAberta) sairDaSessao(); // som não vaza para outros cômodos
+    }
+  }
+  function vigiarTitulo() {
+    montar(); conferirSala();
+    var titulo = document.querySelector('#titulo strong');
+    if (titulo && window.MutationObserver) {
+      new MutationObserver(conferirSala)
+        .observe(titulo, { childList: true, characterData: true, subtree: true });
+    }
+    setInterval(conferirSala, 1500);
+  }
+  if (document.readyState === 'loading')
+    document.addEventListener('DOMContentLoaded', vigiarTitulo);
+  else vigiarTitulo();
+
+  // Para teste/inspeção, sem fingir estado.
+  window.__cinemaVirtual = {
+    estado: function () {
+      var iframe = player();
+      return { sala: salaAtual, fonte: fonte, totalItens: itens.length,
+               catalogoAberto: catalogoAberto, sessaoAberta: sessaoAberta,
+               sessaoMinimizada: sessaoMinimizada,
+               atual: atual ? { id: atual.id, title: atual.title } : null,
+               iframeSrc: iframe ? iframe.src : '',
+               iframeAllow: iframe ? iframe.getAttribute('allow') : '',
+               ultimoEvento: ultimoEvento,
+               botaoVisivel: !abrirBtn.hidden };
+    },
+    abrirCatalogo: abrirCatalogo,
+    assistir: function (id) {
+      assistir(itens.find(function (i) { return String(i.id) === String(id); }));
+    },
+    sair: sairDaSessao,
+    minimizar: minimizarSessao
+  };
+})();
