@@ -128,7 +128,7 @@ const maiorPar = () => Math.max(0, ...estado.salas.flatMap(s => s.moveis.map(m =
 function novoPar() { return estado.pares = (estado.pares ?? 0) + 1; }
 const devolver = m => guardar(estado.inventario, m.classe, 1, m.par == null ? [] : [m.par]);
 
-const salasPublicas = SALAS_PUBLICAS.map(p => Object.assign(montar(p.nome, p.planta, p.piso, p.parede, p.itens), { id: p.id, desc: p.desc, categoria: p.categoria, maxPessoas: p.maxPessoas, publica: true, acesso: 'aberta' }));
+const salasPublicas = SALAS_PUBLICAS.map(p => Object.assign(montar(p.nome, p.planta, p.piso, p.parede, p.itens), { id: p.id, desc: p.desc, categoria: p.categoria, etiquetas: p.etiquetas ?? [], maxPessoas: p.maxPessoas, publica: true, acesso: 'aberta' }));
 let salasRedeCache = [];
 const todasSalas = () => {
     const idsLocais = new Set(estado.salas.map(s => s.id));
