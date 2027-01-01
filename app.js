@@ -3041,7 +3041,7 @@ function filtrarAjustes(termo){
 }
 function viewAjustes(){
   var k = S.settings.keys, md = S.settings.models, tm = S.settings.team;
-  var versaoApp = '4.13';
+  var versaoApp = '4.14';
   try { if (window.Android && Android.versaoOta) versaoApp = Android.versaoOta() || versaoApp; } catch(e) {}
   var h = header();
   h += '<div class="ajustes-busca">'+ic('lupa')+'<input id="buscaAjustes" aria-label="Pesquisar nos ajustes" placeholder="Pesquisar nos ajustes" oninput="filtrarAjustes(this.value)"></div>';

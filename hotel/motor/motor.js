@@ -323,7 +323,7 @@ export class Motor {
         const f = this.fundoSala, m = 40;
         const cabe = Math.min(this.largura / (f.imagem.width + m), this.altura / (f.imagem.height + m));
         // Só zooms que mantêm o pixel inteiro, menos em telas pequenas.
-        this.camera.zoom = cabe >= 2 ? 2 : cabe >= 1 ? 1 : Math.max(.5, cabe);
+        this.camera.zoom = cabe >= 2 ? 2 : cabe >= 1 ? 1 : Math.max(.3, cabe);
         this.camera.x = f.x + f.imagem.width / 2; this.camera.y = f.y + f.imagem.height / 2;
     }
 
@@ -344,7 +344,7 @@ export class Motor {
 
     zoom(fator, px = this.largura / 2, py = this.altura / 2) {
         const [mx, my] = this.paraMundo(px, py), c = this.camera;
-        c.zoom = Math.max(.5, Math.min(4, c.zoom * fator));
+        c.zoom = Math.max(.3, Math.min(4, c.zoom * fator));
         c.x = mx - (px - this.largura / 2) / c.zoom; c.y = my - (py - this.altura / 2) / c.zoom;
     }
 

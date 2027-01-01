@@ -167,8 +167,8 @@ export function ligarCompanheiros({ motor, eu, estado, figurino, novo, avisar, b
             if (b) {
                 const a = garantirAvatar(b, 'bot');
                 a.atendendoAte = Date.now() + 12000;
-                const x = Math.max(2, Math.min(12, eu.casa[0] - (eu.casa[0] % 2)));
-                if (motor.sala.apoio(x, 2) && !motor.ocupada(x, 2, a)) motor.andar(a, x, 2);
+                const x = Math.max(3, Math.min(20, eu.casa[0] - (eu.casa[0] % 2)));
+                if (motor.sala.apoio(x, 3) && !motor.ocupada(x, 3, a)) motor.andar(a, x, 3);
                 a.dir = 4;
                 balao('Oi! Escolha o filme num cartaz da parede e clique no balcão que eu te entrego o bilhete simulado, sem cobrança. A área VIP fica aqui do lado direito.', a);
             }
@@ -212,10 +212,10 @@ export function ligarCompanheiros({ motor, eu, estado, figurino, novo, avisar, b
                     // volta ao posto; atendendo, fica de frente p/ fila.
                     if ((a.atendendoAte ?? 0) > agora) a.dir = 4;
                     else if (!a.de && !a.caminho.length) {
-                        const alvoX = Math.max(2, Math.min(12,
+                        const alvoX = Math.max(3, Math.min(20,
                             (a.posto?.[0] ?? a.casa[0]) + Math.floor(Math.random() * 5) - 2));
-                        if (motor.sala.apoio(alvoX, 2) && !motor.ocupada(alvoX, 2, a))
-                            motor.andar(a, alvoX, 2);
+                        if (motor.sala.apoio(alvoX, 3) && !motor.ocupada(alvoX, 3, a))
+                            motor.andar(a, alvoX, 3);
                     }
                 } else if (b.passear !== false && !a.agenteId && !a.de && !a.caminho.length && !a.seguindo) {
                     const [dx, dy] = [[1, 0], [-1, 0], [0, 1], [0, -1]][Math.floor(Math.random() * 4)];

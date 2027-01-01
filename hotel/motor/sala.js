@@ -6,6 +6,7 @@ export const PLANTAS = {
     pequena: { nome: 'Pequena', porta: [0, 3], mapa: ['x0000000', 'x0000000', 'x0000000', '00000000', 'x0000000', 'x0000000', 'x0000000', 'x0000000'] },
     ampla: { nome: 'Ampla', porta: [0, 5], mapa: Array.from({ length: 13 }, (_, y) => (y === 5 ? '0' : 'x') + '0'.repeat(14)) },
     palco: { nome: 'Com palco', porta: [0, 7], mapa: Array.from({ length: 12 }, (_, y) => (y === 7 ? '0' : 'x') + (y < 4 ? '1' : '0').repeat(12)) },
+    bilheteria_grande: { nome: 'Bilheteria grande', porta: [0, 10], mapa: Array.from({ length: 20 }, (_, y) => (y === 10 ? '0' : 'x') + '0'.repeat(25)) },
     policia: { nome: 'Base policial', porta: [0, 15], mapa: Array.from({ length: 20 }, (_, y) => (y === 15 ? '0' : 'x') + (y < 5 ? '1' : '0').repeat(18)) },
     mezanino: {
         nome: 'Mezanino', porta: [0, 9], mapa: Array.from({ length: 13 }, (_, y) => (y === 9 ? '0' : 'x')

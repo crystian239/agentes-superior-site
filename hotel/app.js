@@ -350,7 +350,7 @@ function mostrarMovel(m) {
     const cartaz = noCinema && m.classe.startsWith('cine_pstr_');
     // Catracas da bilheteria (estilo antigo): o Marcos confere o
     // bilhete antes da passagem; o portão da área VIP não é catraca.
-    const catraca = noCinema && ((m.classe === 'vip_gate' && m.x < 10) || tele);
+    const catraca = noCinema && ((m.classe === 'vip_gate' && m.x < 17) || tele);
     $('#movel h2').textContent = bilheteria ? 'Bilheteria' : catraca ? 'Catraca do Cinema' : i.nome;
     $('#movel .cartao > p').textContent = bilheteria
         ? 'Pegue aqui o bilhete simulado da próxima sessão, sem cobrança. Escolha o filme clicando num cartaz.'
@@ -384,7 +384,7 @@ async function usar(m, tag) {
         // Cliente fica na frente do balcão (meio da fila), não atrás
         // das cabines: alvo é o balcão central.
         const balcoes = salaAtualObj.moveis.filter(x => x.classe === 'exe_bardesk');
-        const alvo = balcoes.sort((a, b) => Math.abs(a.x - 7) - Math.abs(b.x - 7))[0] ?? m;
+        const alvo = balcoes.sort((a, b) => Math.abs(a.x - 11) - Math.abs(b.x - 11))[0] ?? m;
         if (!await chegarPerto(alvo)) return avisar('Não consegui chegar à bilheteria. Siga a fila de cordas até o balcão.', 6000);
         const filme = estado.filmeCinema || 'Kill Bobba';
         const sessao = new Date(Date.now() + 3600e3);
@@ -400,7 +400,7 @@ async function usar(m, tag) {
             atendente.atendendoAte = Date.now() + 12000;
             // Casa par: entre duas cabines, o corpo aparece no balcão.
             const destinoX = alvo.x % 2 ? alvo.x - 1 : alvo.x;
-            if (motor.sala.apoio(destinoX, 2) && !motor.ocupada(destinoX, 2, atendente)) motor.andar(atendente, destinoX, 2);
+            if (motor.sala.apoio(destinoX, 3) && !motor.ocupada(destinoX, 3, atendente)) motor.andar(atendente, destinoX, 3);
             atendente.dir = 4;
             chat.balao({ nome: atendente.nome, de: atendente.idSessao,
                 texto: `Olá! Aqui está seu bilhete simulado de ${filme}, sessão das ${hora}. Sem cobrança — bom filme! Passe pela catraca que o Marcos confere e libera.` });
@@ -413,7 +413,7 @@ async function usar(m, tag) {
     // vencida) o Marcos barra; com bilhete válido confere, libera
     // a passagem e na mesma sessão dá para sair e voltar.
     if (salaAtualObj?.id === 'pub-bilheteria' &&
-        ((m.classe === 'vip_gate' && m.x < 10) || m.classe === 'cine_teleport1')) {
+        ((m.classe === 'vip_gate' && m.x < 17) || m.classe === 'cine_teleport1')) {
         const teleporte = salaAtualObj.moveis.find(x => x.classe === 'cine_teleport1');
         const conferente = motor.avatares.find(a => a.tipo === 'bot' && a.funcao === 'catraca');
         const falar = texto => { if (conferente) {
