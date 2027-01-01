@@ -478,8 +478,12 @@
       }
     }, 2000);
   }
+  function virtualAtiva() {
+    var e = window.__salaCinemaVirtualEstado;
+    return !!(e && e.ativa);
+  }
   function carregar(forcar) {
-    if (!noCinema) return;
+    if (!noCinema || virtualAtiva()) return; // telão é da Sala de Cinema Virtual
     querTocar = true;
     pedirApi();
     if (modoDireto) {
@@ -570,6 +574,7 @@
     }
   });
   abrir.addEventListener('click', function () {
+    if (virtualAtiva()) return; // quem abre é o Abrir telão da sessão
     minimizado = false;
     abrir.hidden = true; caixa.hidden = false;
     carregar(false); desenhar();
@@ -586,6 +591,12 @@
     }
     noCinema = dentro;
     montar();
+    if (virtualAtiva()) {
+      // Sessão da Sala de Cinema Virtual no telão: trailer não
+      // toma o painel nem esconde o vídeo ao trocar de cômodo.
+      pausar(); telaJogo.hidden = true; abrir.hidden = true;
+      return;
+    }
     if (dentro) {
       minimizado = false;
       trailerDoBilhete();
