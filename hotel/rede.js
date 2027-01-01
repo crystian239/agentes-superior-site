@@ -182,7 +182,7 @@ export function ligarRede({ motor, eu, estado, catalogo, figurino, getSalaAtual,
     }
 
     async function salvarSalaRede(sala) {
-        if (!sala || sala.publica || !sala.id) return false;
+        if (!sala || !sala.id) return false;   // publica editada pelo dono tambem salva (v4.15)
         const r = await pedir('/salas', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
