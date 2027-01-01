@@ -2335,7 +2335,7 @@
       function (a) {
         if (!a || !a.id || !a.nome || vistos[a.id]) return false;
         var nomes = [a.nome].concat(a.aliases || [])
-          .map(function (n) { return semAcentoAg(n).trim(); })
+          .map(function (n) { return chaveNomeAg(n); })
           .filter(Boolean);
         if (nomes.some(function (n) { return vistosNome[n]; }))
           return false;
@@ -2357,19 +2357,38 @@
           origem:String(a.origem || 'cadastro') };
       });
     cadastroAgentesRecebido = true;
-    var m = motorQuarto();
-    // v4.07: boneco repetido ja nascido (mesmo agente/nome duas
-    // vezes no motor) sai; fica o que agentesPresentes conhece.
-    if (m) {
-      var vistosBoneco = {};
-      m.avatares = m.avatares.filter(function (a) {
-        if (!a || a.tipo !== 'bot') return true;
-        var chave = a.agenteId || semAcentoAg(a.nome || '')
-          .replace(/\s*\(off\)$/, '');
-        if (vistosBoneco[chave]) return false;
-        vistosBoneco[chave] = true; return true;
+    // v4.09: agente de outro aparelho/aba que e um dos meus (mesmo
+    // nome canonico) sai da lista guardada e nao volta pela
+    // sincronizacao; repetido entre donos diferentes tambem sai,
+    // fica um so por nome.
+    var meus = nomesMeusAg(), foraVistos = {}, foraMudou = false;
+    Object.keys(agentesFora).forEach(function (s) {
+      Object.keys(agentesFora[s]).forEach(function (dono) {
+        var antes = agentesFora[s][dono].lista.length;
+        agentesFora[s][dono].lista =
+          agentesFora[s][dono].lista.filter(function (ag) {
+            var chave = chaveNomeAg(ag.nome);
+            if (meus[chave] || foraVistos[s + '|' + chave])
+              return false;
+            foraVistos[s + '|' + chave] = true;
+            return true;
+          });
+        if (agentesFora[s][dono].lista.length !== antes)
+          foraMudou = true;
+        if (!agentesFora[s][dono].lista.length)
+          delete agentesFora[s][dono];
       });
+    });
+    if (foraMudou) {
+      try {
+        localStorage.setItem('hotel-agentes-fora',
+          JSON.stringify(agentesFora));
+      } catch (e) {}
     }
+    var m = motorQuarto();
+    // v4.09: boneco repetido ja nascido sai pelo nome canonico,
+    // mesmo com agenteId diferente; fica o do cadastro.
+    if (m) limparBonecosRepetidos(m);
     Object.keys(agentesPresentes).forEach(function (id) {
       var ag = agentePorId(id), a = agentesPresentes[id];
       if (!ag) {
@@ -2505,9 +2524,19 @@
     var pc = /^exe-\w{8}-/.test(d.deId);
     if (!Array.isArray(d.lista) ||
         !(pc ? /^pc-[0-9a-f]{16}$/.test(d.dono) : d.dono === d.deId)) return;
+    // v4.09: outro aparelho/aba meu anunciando os mesmos agentes
+    // nao cria segundo boneco nem entra na lista guardada.
+    var meus = nomesMeusAg(), vistosLista = {};
     var lista = d.lista.slice(0, 8).filter(function (a) {
-      return a && typeof a.id === 'string' && a.id.length <= 64 && a.nome &&
-        /^[a-z]{2}-\d+(-\d+)*(\.[a-z]{2}-\d+(-\d+)*)*$/i.test(a.figura);
+      if (!a || typeof a.id !== 'string' || a.id.length > 64 ||
+          !a.nome ||
+          !/^[a-z]{2}-\d+(-\d+)*(\.[a-z]{2}-\d+(-\d+)*)*$/i
+            .test(a.figura)) return false;
+      var chave = chaveNomeAg(a.nome);
+      if (meus[chave] || agentePorId(a.id) || vistosLista[chave])
+        return false;
+      vistosLista[chave] = true;
+      return true;
     }).map(function (a) {
       return { id: a.id, nome: String(a.nome).slice(0, 18), figura: a.figura,
         api: a.api === true, casa: Array.isArray(a.casa) &&
@@ -2538,16 +2567,11 @@
     var daSala = agentesFora[salaAtual] || {}, r = [], porNome = {};
     // v4.07: agente de outro aparelho com o mesmo nome de um meu (ou
     // repetido por duas abas/aparelhos) nao nasce segundo boneco.
-    var nomesMeus = {};
-    AGENTES_QUARTO.forEach(function (a) {
-      nomesMeus[semAcentoAg(a.nome).trim()] = true;
-      (a.aliases || []).forEach(function (n) {
-        nomesMeus[semAcentoAg(n).trim()] = true; });
-    });
+    var nomesMeus = nomesMeusAg();
     Object.keys(daSala).forEach(function (dono) {
       var online = donoOnline(daSala[dono].deId);
       daSala[dono].lista.forEach(function (ag) {
-        var nomeChave = semAcentoAg(ag.nome).trim();
+        var nomeChave = chaveNomeAg(ag.nome);
         if (agentePorId(ag.id) || nomesMeus[nomeChave]) return;
         var item = { chave: dono + ':' + ag.id, ag: ag,
           online: online, nome: ag.nome + (online || ag.api ? '' : ' (off)') };
@@ -2625,7 +2649,22 @@
           ag.nome + '.');
       return null;
     }
+    // v4.09: ja existe boneco com este nome canonico (outro
+    // aparelho/aba ou cadastro antigo): nao nasce o segundo.
+    limparBonecosRepetidos(m);
     var existente = agentesPresentes[id];
+    if (!existente) {
+      var gemeo = m.avatares.find(function (a) {
+        return a && a.tipo === 'bot' &&
+          chaveNomeAg(a.nome) === chaveNomeAg(ag.nome); });
+      if (gemeo) {
+        gemeo.agenteId = id; gemeo.nome = ag.nome;
+        gemeo.figura = ag.figura; gemeo.lema = ag.funcao;
+        existente = agentesPresentes[id] = gemeo;
+        Object.keys(avataresFora).forEach(function (k) {
+          if (avataresFora[k] === gemeo) delete avataresFora[k]; });
+      }
+    }
     if (existente && m.avatares.indexOf(existente) >= 0) {
       if (!opts.remoto && !opts.silencioso)
         anunciarQuarto(ag.nome + ' já está no quarto.');
@@ -3707,6 +3746,67 @@
     return String(t || '').toLowerCase()
       .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   }
+  // v4.09: identidade unica no Hotel (relato 01/01 03:19, cheio de
+  // agentes repetidos). Grafia nao duplica: "[BOT] Programador",
+  // "Programador (off)", "programador-2" e "Programador" sao um so;
+  // Gerente = Muse Principal.
+  function chaveNomeAg(nome) {
+    var n = semAcentoAg(nome).trim()
+      .replace(/^\[bot\]\s*/, '')
+      .replace(/\s*\((off|online)\)\s*$/, '')
+      .replace(/[-_]+/g, ' ')
+      .replace(/\s*\(\d+\)\s*$/, '')
+      .replace(/\s+\d+\s*$/, '')
+      .replace(/\s+/g, ' ').trim();
+    if (n === 'muse principal') n = 'gerente';
+    return n;
+  }
+  function nomesMeusAg() {
+    var nomes = {};
+    AGENTES_QUARTO.forEach(function (a) {
+      nomes[chaveNomeAg(a.nome)] = true;
+      (a.aliases || []).forEach(function (n) {
+        nomes[chaveNomeAg(n)] = true; });
+    });
+    return nomes;
+  }
+  // Boneco repetido ja nascido sai do quarto: fica o do cadastro
+  // (agentesPresentes), depois o de outro aparelho, por ultimo
+  // qualquer outro bot com o mesmo nome canonico. Historico nao e
+  // tocado; so o boneco repetido some da cena.
+  function limparBonecosRepetidos(m) {
+    if (!m || !Array.isArray(m.avatares)) return 0;
+    var prioridade = function (a) {
+      if (a.agenteId && agentesPresentes[a.agenteId] === a) return 0;
+      if (Object.keys(avataresFora).some(function (k) {
+        return avataresFora[k] === a; })) return 1;
+      return 2;
+    };
+    var grupos = {};
+    m.avatares.forEach(function (a) {
+      if (!a || a.tipo !== 'bot' || !a.nome) return;
+      var chave = chaveNomeAg(a.nome);
+      (grupos[chave] = grupos[chave] || []).push(a);
+    });
+    var remover = [];
+    Object.keys(grupos).forEach(function (chave) {
+      var grupo = grupos[chave];
+      if (grupo.length < 2) return;
+      grupo.sort(function (x, y) {
+        return prioridade(x) - prioridade(y); });
+      grupo.slice(1).forEach(function (a) { remover.push(a); });
+    });
+    if (!remover.length) return 0;
+    m.avatares = m.avatares.filter(function (a) {
+      return remover.indexOf(a) < 0; });
+    remover.forEach(function (a) {
+      if (a.agenteId && agentesPresentes[a.agenteId] === a)
+        delete agentesPresentes[a.agenteId];
+      Object.keys(avataresFora).forEach(function (k) {
+        if (avataresFora[k] === a) delete avataresFora[k]; });
+    });
+    return remover.length;
+  }
   function classeMovelFalada(texto) {
     var t = semAcentoAg(texto);
     var mapa = [
@@ -4157,9 +4257,17 @@
     if (deFora.length) uiAgentes.listaFora.prepend(elAg('strong', 'font-size:12px', 'Agentes dos outros'));
     var lista = uiAgentes.lista;
     lista.innerHTML='';
+    // v4.09: barra sem repetidos — mesma pessoa em duas abas/
+    // aparelhos aparece uma vez; quem ja esta como agente
+    // cadastrado nao repete como pessoa (eu continuo aparecendo).
+    var nomesAgentes = nomesMeusAg(), pessoasVistas = {};
     Object.keys(pessoasSala).forEach(function (id) {
       var p = pessoasSala[id];
       var nome = id === meuId ? meuNome() : (p.nome || 'Visitante');
+      var chave = chaveNomeAg(nome);
+      if (id !== meuId && (pessoasVistas[chave] || nomesAgentes[chave]))
+        return;
+      pessoasVistas[chave] = true;
       lista.appendChild(itemBarra(nome, '#38618c', true,
         function () { cartaoPessoa({ id: id, nome: nome }); },
         nome + (id === meuId ? ' (você)' : ' · online')));
@@ -4288,6 +4396,9 @@
     });
     lembrarLugares(m);
     cuidarAgentesFora(m);
+    // v4.09: repetido que nasceu por qualquer caminho (sync de
+    // outro aparelho/aba, presenca velha) sai no ciclo seguinte.
+    if (limparBonecosRepetidos(m)) atualizarBarraAgentes();
     contarMeusAgentes();
   }, 900);
   setInterval(atualizarBarraAgentes, 2500);
