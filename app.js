@@ -292,8 +292,10 @@ S.localActivity = {};
 // 'muse-principal' volta a ser só do Muse Principal/Gerente.
 (S.agents || []).forEach(function(a){
   if (a.name === 'Testador' && (!a.role || a.role === 'Personalizada')) a.role = 'Testador';
-  if (a.id === 'muse-principal' && a.name !== 'Muse Principal') a.id = C.uid();
+  if (a.id === 'muse-principal' && a.name !== 'Muse Principal' &&
+      a.name !== 'Gerente') a.id = C.uid();
 });
+aplicarUnificacaoGerente();
 var teamStatus = { state:'local', when:null, msg:'' };
 var buscaChatAberta = false, buscaChatTermo = '';
 var screen = (previewMode === 'convidados' ? 'ajustes' : previewMode) || (guestSession ? 'convidado' : 'contas');
@@ -327,12 +329,52 @@ function agenteCadastradoPorId(id){
   return p ? (a || { id:id, name:p.nome, role:p.funcao, cadastrado:true,
     origem:'sala', status:'ativo' }) : null;
 }
+function presencaParaHotel(){
+  var saida = {};
+  Object.keys(S.presence || {}).forEach(function(id){
+    if ((S.agentesRemovidos || []).indexOf(id) >= 0) return;
+    var linha = Object.assign({}, S.presence[id]);
+    if (!linha.autor_nome || !linha.funcao) {
+      for (var i = (S.messages || []).length - 1; i >= 0; i--) {
+        var m = S.messages[i];
+        if (m.agentId === id && m.agentName) {
+          linha.autor_nome = linha.autor_nome || m.agentName;
+          linha.funcao = linha.funcao || m.role;
+          break;
+        }
+      }
+    }
+    saida[id] = linha;
+  });
+  return saida;
+}
+function aplicarUnificacaoGerente(){
+  var r = C.unificarIdentidadeGerente({
+    agents:S.agents, messages:S.messages, tasks:S.tasks,
+    board:S.board, presence:S.presence,
+    participantes:S.settings.team.participantes || [] });
+  if (r.agente) {
+    S.agents = S.agents.filter(function(a){
+      return a === r.agente || r.antigos.indexOf(String(a.id)) < 0; });
+    if (!S.agents.includes(r.agente)) S.agents.push(r.agente);
+    if (!S.identidadesUnificadas) S.identidadesUnificadas = {};
+    r.antigos.forEach(function(id){
+      S.identidadesUnificadas[id] = 'muse-principal';
+      var cred = S.settings.team.credenciais[id];
+      if (cred && !S.settings.team.credenciais['muse-principal'])
+        S.settings.team.credenciais['muse-principal'] = cred;
+    });
+  }
+  return r;
+}
 function enviarCadastroAgentesHotel(){
+  aplicarUnificacaoGerente();
   var fr = document.getElementById('hotelFrame');
   if (!fr || !fr.contentWindow) return;
   fr.contentWindow.postMessage({ tipo:'hotel-agentes-cadastro',
     agentes:C.agentesParaHotel(S.agents,
-      S.settings.team.participantes || []).map(function(a){
+      S.settings.team.participantes || [],
+      presencaParaHotel()).map(function(a){
         return Object.assign(a, { api:!!apiFor(agentById(a.id)) }); }) }, '*');
 }
 function fmtTime(t){ var d=new Date(t); return ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2); }
@@ -2860,7 +2902,7 @@ function filtrarAjustes(termo){
 }
 function viewAjustes(){
   var k = S.settings.keys, md = S.settings.models, tm = S.settings.team;
-  var versaoApp = '4.02';
+  var versaoApp = '4.04';
   try { if (window.Android && Android.versaoOta) versaoApp = Android.versaoOta() || versaoApp; } catch(e) {}
   var h = header();
   h += '<div class="ajustes-busca">'+ic('lupa')+'<input id="buscaAjustes" aria-label="Pesquisar nos ajustes" placeholder="Pesquisar nos ajustes" oninput="filtrarAjustes(this.value)"></div>';
@@ -3749,6 +3791,8 @@ function apagarOiDoBanco(ids){
 }
 function agenteRemotoBloqueado(r){
   return !r || !r.id || (S.agentesRemovidos || []).indexOf(r.id) >= 0 ||
+    !!((S.identidadesUnificadas || {})[r.id] &&
+       agentById(S.identidadesUnificadas[r.id])) ||
     C.ehPerfilOiDuplicado({ id:r.id, name:r.nome, role:r.funcao,
       mission:r.missao, platform:r.plataforma }) ||
     C.ehAgenteFlowSeparado({ id:r.id, name:r.nome, role:r.funcao,
@@ -4058,6 +4102,7 @@ function syncSecure(manual){
       return Promise.all(pushes);
     }).then(function(){
       teamStatus = { state:'conectado', when:Date.now(), msg:secureState.msg };
+      enviarCadastroAgentesHotel();
       sondarV397(); sincronizarReunioesDaSala(); sincronizarDiarioDaSala();
       verificarPonteGemini(); verificarPonteFlow(); verificarPonteCanva();
       save(); syncing = false;
@@ -4315,6 +4360,7 @@ if (!S.syncMap) S.syncMap = { messages:{}, board:{} };
       return Promise.all(pushes);
     }).then(function(){
       teamStatus = { state:'conectado', when:Date.now(), msg:'sala '+code };
+      enviarCadastroAgentesHotel();
       verificarPonteGemini(); verificarPonteFlow(); verificarPonteCanva();
       save(); syncing = false;
       var busy = document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName);
@@ -4349,6 +4395,9 @@ setInterval(function(){ if (teamConfigured() && !previewMode) syncNow(false); },
 /* ---------- presença real: lendo/processando/respondendo/trabalhando + visto por ---------- */
 function mergePresence(rows){
   (rows || []).forEach(function(r){
+    if (r && (S.identidadesUnificadas || {})[r.agente_id])
+      r = Object.assign({}, r, {
+        agente_id:S.identidadesUnificadas[r.agente_id] });
     // v3.76: presenca antiga do perfil "Oi" duplicado nao volta pela
     // sala; quem responde e o Gemini Pesquisador e apoio.
     if ((S.agentesRemovidos || []).indexOf(r.agente_id) >= 0) return;
@@ -4434,6 +4483,7 @@ function fastPoll(){
         publishPresence('dono', 'ativo', screen==='chat' ? 'vendo a conversa' : 'vendo o escritório');
       }
       fastBusy = false;
+      enviarCadastroAgentesHotel();
       save(); verificarPonteGemini(); verificarPonteFlow(); verificarPonteCanva();
       if ((screen === 'chat' || screen === 'escritorio') && !document.querySelector('.modal')) render();
     }).catch(function(){ fastBusy = false; });
