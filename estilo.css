@@ -35,8 +35,6 @@ label :is(input,select,textarea){font-weight:400;margin-top:4px}
 .site{background:#2f7f86 linear-gradient(#5fb3c4,#2f7f86);border-bottom:2px solid var(--linha)}
 .site>div{display:flex;align-items:center;gap:12px;max-width:980px;height:104px;margin:0 auto;padding:0 14px}
 .site h1{line-height:0}
-.logo-app{width:150px;height:100px;object-fit:cover;object-position:center;border-radius:10px;border:2px solid var(--linha);background:#fff}
-@media (max-width:560px){.logo-app{width:112px;height:76px}.site>div{height:92px}}
 .turma{align-self:end;margin-left:auto;width:320px;height:90px;background:url(habbo/equipe.png) bottom/320px 110px no-repeat;image-rendering:pixelated}
 #entrarHotel{font-size:16px;padding:10px 18px}
 nav.menu{display:flex;justify-content:center;gap:4px;background:var(--barra);border-bottom:2px solid var(--linha);padding:0 10px;margin-bottom:18px}
