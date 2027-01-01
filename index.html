@@ -7,7 +7,7 @@
 <link rel="icon" href="hotel/icones/barra/sair.png">
 <script>
 /* O navegador guarda cada arquivo por minutos: sem a data da página no endereço, uma publicação misturava página nova com app.js antigo. */
-var versao = '?v=418';
+var versao = '?v=420';
 document.write('<link rel="stylesheet" href="estilo.css' + versao + '">');
 </script>
 </head>
@@ -20,6 +20,22 @@ document.write('<link rel="stylesheet" href="estilo.css' + versao + '">');
 <nav class="menu" id="nav" aria-label="Principal"></nav>
 <main class="wrap" id="app"></main>
 <div id="modal"></div>
+<script>
+/* v4.20 atualizacao automatica do site/PC: confere a versao publicada
+   sem cache; se saiu versao nova, recarrega ja no endereco novo.
+   (O APK ja atualiza sozinho pelo Supabase; o navegador segurava
+   copia antiga e as salas novas nao apareciam.) */
+(function(){ if(location.protocol==='file:'||location.hostname==='hotel.local')return;
+  var atual=420;
+  fetch('versao.json?t='+Date.now(),{cache:'no-store'}).then(function(r){return r.json();}).then(function(d){
+    if(d&&d.codigo>atual&&location.search.indexOf('v='+d.codigo)<0)
+      location.replace(location.pathname+'?v='+d.codigo);
+  }).catch(function(){});
+  setInterval(function(){ fetch('versao.json?t='+Date.now(),{cache:'no-store'}).then(function(r){return r.json();}).then(function(d){
+    if(d&&d.codigo>atual) location.replace(location.pathname+'?v='+d.codigo);
+  }).catch(function(){}); },300000);
+})();
+</script>
 <script>
 /* Atualizacao automatica: se a origem dos dados mudar ao trocar para a
    copia atualizada, restaura contas/dados da copia guardada no aparelho
@@ -78,7 +94,7 @@ document.write('<link rel="stylesheet" href="estilo.css' + versao + '">');
 })();
 </script>
 <script>
-['config-v361.js', 'core-v419.js', 'convidados-sql-v361.js', 'ponte-web-v419.js', 'equipe-v419.js', 'gerente-v419.js', 'app-v419.js'].forEach(function(f){
+['config-v361.js', 'core-v420.js', 'convidados-sql-v361.js', 'ponte-web-v420.js', 'equipe-v420.js', 'gerente-v420.js', 'app-v420.js'].forEach(function(f){
   document.write('<script src="' + f + '"><\/script>');
 });
 </script>
