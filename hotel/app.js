@@ -135,7 +135,7 @@ const maiorPar = () => Math.max(0, ...estado.salas.flatMap(s => s.moveis.map(m =
 function novoPar() { return estado.pares = (estado.pares ?? 0) + 1; }
 const devolver = m => guardar(estado.inventario, m.classe, 1, m.par == null ? [] : [m.par]);
 
-const salasPublicas = SALAS_PUBLICAS.map(p => Object.assign(montar(p.nome, p.planta, p.piso, p.parede, p.itens), { id: p.id, desc: p.desc, categoria: p.categoria, etiquetas: p.etiquetas ?? [], maxPessoas: p.maxPessoas, publica: true, acesso: 'aberta' }));
+const salasPublicas = SALAS_PUBLICAS.map(p => Object.assign(montar(p.nome, p.planta, p.piso, p.parede, p.itens), { id: p.id, desc: p.desc, categoria: p.categoria, etiquetas: p.etiquetas ?? [], maxPessoas: p.maxPessoas, publica: true, acesso: 'aberta', bots: (p.bots ?? []).map(b => ({ ...b, falas: [...(b.falas ?? [])] })) }));
 let salasRedeCache = [];
 const todasSalas = () => {
     const idsLocais = new Set(estado.salas.map(s => s.id));
@@ -348,14 +348,18 @@ function mostrarMovel(m) {
     const noCinema = salaAtualObj?.id === 'pub-bilheteria';
     const bilheteria = noCinema && ['cine_ticket_booth', 'exe_bardesk'].includes(m.classe);
     const cartaz = noCinema && m.classe.startsWith('cine_pstr_');
-    $('#movel h2').textContent = bilheteria ? 'Bilheteria' : i.nome;
+    // Catracas da bilheteria (estilo antigo): o Marcos confere o
+    // bilhete antes da passagem; o portão da área VIP não é catraca.
+    const catraca = noCinema && ((m.classe === 'vip_gate' && m.x < 10) || tele);
+    $('#movel h2').textContent = bilheteria ? 'Bilheteria' : catraca ? 'Catraca do Cinema' : i.nome;
     $('#movel .cartao > p').textContent = bilheteria
         ? 'Pegue aqui o bilhete simulado da próxima sessão, sem cobrança. Escolha o filme clicando num cartaz.'
         : cartaz ? `Cartaz do filme ${i.nome}. Use para escolher este filme no bilhete.`
+        : catraca ? 'O Marcos confere seu bilhete aqui. Sem bilhete não passa; na mesma sessão pode sair e voltar sem pegar outro.'
         : !tele ? i.desc : par ? `Passagem livre para: ${par.salaObj === salaAtualObj ? 'esta sala' : par.salaObj.nome}` : 'O par deste teleporte está no inventário.';
-    $('[data-acao=usar]').textContent = bilheteria ? 'Pegar bilhete' : cartaz ? 'Escolher filme' : tele && par ? `Passar para ${par.salaObj.nome}`
+    $('[data-acao=usar]').textContent = bilheteria ? 'Pegar bilhete' : cartaz ? 'Escolher filme' : catraca ? 'Passar na catraca' : tele && par ? `Passar para ${par.salaObj.nome}`
         : ehWired(m) || especial ? 'Configurar' : wired.ehHighscore(m) ? 'Ver recordes' : wired.ehRoda(m) ? 'Girar roda' : 'Usar';
-    $('[data-acao=usar]').disabled = !bilheteria && !cartaz && !(tele && par) && !ehWired(m) && !especial && !wired.ehHighscore(m) && !wired.ehRoda(m) && !ehRelogio(m) && (!v || wired.ehPlacar(m) || !tele && v.estados.length < 2);
+    $('[data-acao=usar]').disabled = !bilheteria && !cartaz && !catraca && !(tele && par) && !ehWired(m) && !especial && !wired.ehHighscore(m) && !wired.ehRoda(m) && !ehRelogio(m) && (!v || wired.ehPlacar(m) || !tele && v.estados.length < 2);
     const podeEditar = ehDonoSala();
     $('[data-acao=girar]').disabled = !podeEditar || !v || v.direcoes.length < 2 || !!m.lado;
     $('[data-acao=mover]').disabled = !podeEditar;
@@ -386,9 +390,51 @@ async function usar(m, tag) {
         const sessao = new Date(Date.now() + 3600e3);
         sessao.setMinutes(0, 0, 0);
         const hora = sessao.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+        // Atendente NPC vende de verdade: anda atrás do balcão até a
+        // frente do cliente, fala no balão e entrega o bilhete
+        // simulado, sem cobrança nenhuma.
+        const atendente = motor.avatares
+            .filter(a => a.tipo === 'bot' && a.funcao === 'bilheteria')
+            .sort((a, b) => Math.abs(a.casa[0] - alvo.x) - Math.abs(b.casa[0] - alvo.x))[0];
+        if (atendente) {
+            atendente.atendendoAte = Date.now() + 12000;
+            // Casa par: entre duas cabines, o corpo aparece no balcão.
+            const destinoX = alvo.x % 2 ? alvo.x - 1 : alvo.x;
+            if (motor.sala.apoio(destinoX, 2) && !motor.ocupada(destinoX, 2, atendente)) motor.andar(atendente, destinoX, 2);
+            atendente.dir = 4;
+            chat.balao({ nome: atendente.nome, de: atendente.idSessao,
+                texto: `Olá! Aqui está seu bilhete simulado de ${filme}, sessão das ${hora}. Sem cobrança — bom filme! Passe pela catraca que o Marcos confere e libera.` });
+        }
         estado.bilheteCinema = { filme, sessao: sessao.toISOString(), compradoEm: new Date().toISOString(), simulado: true };
         salvar();
-        return avisar(`Bilhete simulado: ${filme}, sessão das ${hora}, Cinema Aurora. Sem cobrança; passe pelo teleporte para o Cinema Aurora e sente-se numa fileira.`, 9000);
+        return avisar(`Bilhete simulado: ${filme}, sessão das ${hora}, Cinema Aurora. Sem cobrança; passe pela catraca, o Marcos confere e você senta numa fileira.`, 9000);
+    }
+    // Catraca estilo bilheteria antiga: sem bilhete (ou sessão
+    // vencida) o Marcos barra; com bilhete válido confere, libera
+    // a passagem e na mesma sessão dá para sair e voltar.
+    if (salaAtualObj?.id === 'pub-bilheteria' &&
+        ((m.classe === 'vip_gate' && m.x < 10) || m.classe === 'cine_teleport1')) {
+        const teleporte = salaAtualObj.moveis.find(x => x.classe === 'cine_teleport1');
+        const conferente = motor.avatares.find(a => a.tipo === 'bot' && a.funcao === 'catraca');
+        const falar = texto => { if (conferente) {
+            conferente.atendendoAte = Date.now() + 12000; conferente.dir = 6;
+            chat.balao({ nome: conferente.nome, de: conferente.idSessao, texto });
+        } };
+        const bilhete = estado.bilheteCinema;
+        const sessaoMs = bilhete ? Date.parse(bilhete.sessao) : NaN;
+        if (!bilhete || Number.isNaN(sessaoMs)) {
+            falar('Pare aí! Sem bilhete não passa na catraca. Pegue o bilhete simulado no balcão, sem cobrança, e volte aqui.');
+            return avisar('Catraca: sem bilhete não passa. Pegue o bilhete simulado no balcão com a Marina, o Rafael ou a Lúcia.', 7000);
+        }
+        if (Date.now() > sessaoMs + 2 * 3600e3) {
+            falar(`Esse bilhete de ${bilhete.filme} já venceu. Pegue um novo no balcão para a próxima sessão.`);
+            return avisar('Catraca: bilhete vencido. Pegue um novo bilhete simulado no balcão.', 7000);
+        }
+        const hora = new Date(sessaoMs).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+        falar(`Bilhete conferido: ${bilhete.filme}, sessão das ${hora}. Pode passar, bom filme!`);
+        estado.bilheteCinema = { ...bilhete, conferidoEm: new Date().toISOString() };
+        salvar();
+        return teleportar(teleporte ?? m);
     }
     if (ehWired(m)) return wired.configurar(m);
     if (wired.ehEspecial(m)) return wired.configurarEspecial(m);
@@ -1323,7 +1369,11 @@ rede = ligarRede({
 });
 const companheiros = ligarCompanheiros({
     motor, eu, estado, figurino, novo, avisar, salvar,
-    balao: texto => chat.balao({ texto, modo: 'wired' }),
+    // Com autor (bot/NPC) o balão sai sobre a cabeça dele e entra
+    // no histórico com o nome dele; sem autor, recado do sistema.
+    balao: (texto, autor) => autor
+        ? chat.balao({ nome: autor.nome, de: autor.idSessao, texto })
+        : chat.balao({ texto, modo: 'wired' }),
     getSalaAtual: () => salaAtualObj, onProgresso: (k, d) => jogos.avancar(k, d),
 });
 ligarRadio({ novo, avisar });
