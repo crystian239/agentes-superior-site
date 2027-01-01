@@ -1,7 +1,7 @@
 'use strict';
 
 function contatosHotel(){
-  return guestSession ? [] : C.agentesParaHotel(S.agents,S.settings.team.participantes || []);
+  return guestSession ? [] : C.agentesParaHotel(S.agents,S.settings.team.participantes || [],presencaParaHotel());
 }
 function saldoQuarto(id){ return livres.get(id)?.saldo; }
 function mencionarHotel(texto,sala,autor){
