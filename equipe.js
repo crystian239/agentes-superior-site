@@ -5,16 +5,17 @@ function contatosHotel(){
 }
 function saldoQuarto(id){ return livres.get(id)?.saldo; }
 function mencionarHotel(texto,sala,autor){
+  // v4.07: um caminho so. A ponte do Hotel manda o pedido e
+  // receberPedidoHotel cria a tarefa, chama o provedor e devolve o
+  // balao. Aqui nao enfileira de novo (duplicava no site).
   if (guestSession) return;
   const todos = /^@todos\b/i.test(texto);
   const agentes = agentesCadastrados().filter(a=>a.status !== 'pausado');
   const quem = todos ? agentes : [C.agentePorMencao(texto,agentes)?.agente].filter(Boolean);
-  for (const a of quem) {
-    const pedido = { id:C.uid(), tipo:'@'+a.name, sala, deNome:autor,
-      texto:todos ? texto.replace(/^@todos\b/i,()=> '@'+a.name) : texto };
-    if (todos || !document.getElementById('hotelFrame').contentWindow.agentesQuarto) receberPedidoHotel(pedido);
-    if (apiFor(a)) enfileirarParaAgente(a,{texto:pedido.texto,hotel:true,sala});
-  }
+  if (!quem.length) return;
+  receberPedidoHotel({ id:C.uid(), tipo:todos ? '@todos' : '@'+quem[0].name,
+    sala, deNome:autor, texto, todos,
+    agenteId:todos ? null : quem[0].id });
 }
 
 // Só os pedidos individuais voltam após recarregar. Projetos e reuniões precisam da sessão aberta.
