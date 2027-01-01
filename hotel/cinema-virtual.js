@@ -1,6 +1,14 @@
 /* Sala de Cinema Virtual do Cinema Aurora / Bilheteria.
-   Conectado à API DarkFlix (catálogo JSON + busca dinâmica TMDB +
-   sessão direta em cinema.html com hud=0).
+   Catálogo de vídeos de demonstração gratuitos e open-source
+   (Blender Foundation), com cards na bilheteria, busca por
+   título e sessão em tela cheia num iframe.
+   Para trocar a fonte depois, basta preencher CATALOG_API_URL
+   com o endereço de um JSON próprio no formato
+   { "items": [ { id, type, title, year, rating, poster,
+   cinema_url_clean } ] } — sem endereço, usa o catálogo de
+   demonstração abaixo. PLAYER_URL_PADRAO é o padrão da URL do
+   player: {cinema_url_clean}, {id} e {type} são trocados
+   pelos dados do item escolhido.
    Minimizar a sessão não para o vídeo: ele segue tocando e o
    botão "Abrir sessão" traz a tela de volta. Sair da sessão
    limpa o iframe (about:blank) e fecha o player. Sair do
@@ -10,30 +18,26 @@
   if (window.__cinemaVirtualAurora) return;
   window.__cinemaVirtualAurora = true;
 
-  /* ===== Configuração DarkFlix API ===== */
-  var CATALOG_API_URL = 'https://darkflix3.github.io/darkflix/api/catalogo.json';
+  /* ===== Configuração (trocar aqui) ===== */
+  var CATALOG_API_URL = ''; // ex.: 'https://meu-projeto.exemplo/api/catalogo.json'
   var PLAYER_URL_PADRAO = '{cinema_url_clean}';
-  var DARKFLIX_CINEMA_BASE = 'https://darkflix3.github.io/darkflix/cinema.html';
-  var TMDB_API_KEY = '1084015975402c8b0a0b81e807d2f7c8';
 
   var CATALOGO_DEMO = {
     items: [
-      { id: 1003596, type: 'movie', title: 'Vingadores: Doutor Destino', year: '2026', rating: 6.5,
-        poster: 'https://image.tmdb.org/t/p/w500/aSzeVbyyU65420A1646YfHcf6Zt.jpg',
-        cinema_url_clean: DARKFLIX_CINEMA_BASE + '?id=1003596&type=movie&hud=0' },
-      { id: 157336, type: 'movie', title: 'Interestelar', year: '2014', rating: 8.5,
-        poster: 'https://image.tmdb.org/t/p/w500/tR1XVa5bxgdh2bRw2u0DzrgkO2l.jpg',
-        cinema_url_clean: DARKFLIX_CINEMA_BASE + '?id=157336&type=movie&hud=0' },
-      { id: 533535, type: 'movie', title: 'Deadpool & Wolverine', year: '2024', rating: 7.6,
-        poster: 'https://image.tmdb.org/t/p/w500/cJFqqiDYprqExaXatu4AaoMzDG2.jpg',
-        cinema_url_clean: DARKFLIX_CINEMA_BASE + '?id=533535&type=movie&hud=0' }
+      { id: 1, type: 'movie', title: 'Big Buck Bunny', year: '2008', rating: 8.2,
+        poster: 'https://upload.wikimedia.org/wikipedia/commons/c/c5/Big_buck_bunny_poster_big.jpg',
+        cinema_url_clean: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4' },
+      { id: 2, type: 'movie', title: 'Sintel', year: '2010', rating: 8.5,
+        poster: 'https://upload.wikimedia.org/wikipedia/commons/8/8f/Sintel_poster.jpg',
+        cinema_url_clean: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4' },
+      { id: 3, type: 'movie', title: 'Tears of Steel', year: '2012', rating: 7.8,
+        poster: 'https://upload.wikimedia.org/wikipedia/commons/7/70/Tears_of_Steel_poster.jpg',
+        cinema_url_clean: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4' }
     ]
   };
 
   var itens = CATALOGO_DEMO.items.slice();
-  var itensBusca = null;
-  var buscaTimer = null;
-  var fonte = 'DarkFlix API';
+  var fonte = 'demonstração Blender';
   var atual = null;          // item da sessão aberta
   var sessaoAberta = false, sessaoMinimizada = false;
   var catalogoAberto = false;
@@ -46,16 +50,10 @@
     });
   }
   function urlPlayer(item) {
-    if (item.cinema_url_clean) {
-      return PLAYER_URL_PADRAO
-        .replace('{cinema_url_clean}', item.cinema_url_clean)
-        .replace('{id}', encodeURIComponent(item.id))
-        .replace('{type}', encodeURIComponent(item.type || 'movie'));
-    }
-    var tipo = item.type === 'tv' ? 'tv' : 'movie';
-    var base = DARKFLIX_CINEMA_BASE + '?id=' + encodeURIComponent(item.id) + '&type=' + tipo + '&hud=0';
-    if (tipo === 'tv') base += '&s=1&e=1';
-    return base;
+    return PLAYER_URL_PADRAO
+      .replace('{cinema_url_clean}', item.cinema_url_clean || '')
+      .replace('{id}', encodeURIComponent(item.id))
+      .replace('{type}', encodeURIComponent(item.type || 'movie'));
   }
 
   /* ---------- tela ---------- */
@@ -125,8 +123,8 @@
   catalogo.innerHTML =
     '<div class="cv-painel"><div class="cv-topo"><h2>🍿 Sala de Cinema Virtual</h2>' +
     '<button type="button" data-cv="fechar-catalogo">Fechar</button></div>' +
-    '<input class="cv-busca" type="search" placeholder="Buscar filme ou série pelo título…" ' +
-    'aria-label="Buscar filme ou série pelo título">' +
+    '<input class="cv-busca" type="search" placeholder="Buscar filme pelo título…" ' +
+    'aria-label="Buscar filme pelo título">' +
     '<div class="cv-grade"></div>' +
     '<div class="cv-rodape"></div></div>';
 
@@ -159,17 +157,12 @@
   }
   function player() { return document.getElementById('sessao-cinema-player'); }
 
-  /* ---------- catálogo e busca dinâmica DarkFlix ---------- */
-  function listaAtiva() {
-    return itensBusca !== null ? itensBusca : itens;
-  }
+  /* ---------- catálogo ---------- */
   function desenharCatalogo() {
     var busca = catalogo.querySelector('.cv-busca').value.trim().toLowerCase();
     var grade = catalogo.querySelector('.cv-grade');
-    var origem = listaAtiva();
-    var visiveis = itensBusca !== null ? origem : origem.filter(function (item) {
-      return !busca || String(item.title || '').toLowerCase().indexOf(busca) >= 0 ||
-        String(item.original_title || '').toLowerCase().indexOf(busca) >= 0;
+    var visiveis = itens.filter(function (item) {
+      return !busca || String(item.title || '').toLowerCase().indexOf(busca) >= 0;
     });
     grade.innerHTML = visiveis.length ? visiveis.map(function (item) {
       return '<button type="button" class="cv-card" data-cv-filme="' + esc(item.id) + '">' +
@@ -179,44 +172,10 @@
         '<small>' + esc(item.year) +
         (item.rating != null ? ' · ⭐ ' + esc(item.rating) : '') + '</small>' +
         '<span class="cv-assistir">▶ Assistir</span></span></button>';
-    }).join('') : '<div class="cv-vazio">Nenhum título encontrado. Tente outro nome.</div>';
+    }).join('') : '<div class="cv-vazio">Nenhum filme com esse nome no catálogo.</div>';
     catalogo.querySelector('.cv-rodape').textContent =
-      'Catálogo: ' + fonte + ' · ' + visiveis.length + ' título(s).';
-  }
-  function buscarNaDarkFlix(termo) {
-    if (!termo || termo.length < 2 || !window.fetch) {
-      itensBusca = null;
-      desenharCatalogo();
-      return;
-    }
-    var url = 'https://api.themoviedb.org/3/search/multi?api_key=' + TMDB_API_KEY +
-      '&language=pt-BR&query=' + encodeURIComponent(termo);
-    fetch(url).then(function (r) {
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      return r.json();
-    }).then(function (data) {
-      var res = (data.results || []).filter(function (x) { return x.media_type !== 'person'; }).slice(0, 12);
-      itensBusca = res.map(function (r) {
-        var tipo = r.media_type === 'tv' ? 'tv' : 'movie';
-        var ano = (r.release_date || r.first_air_date || '').slice(0, 4);
-        var urlLimpa = DARKFLIX_CINEMA_BASE + '?id=' + r.id + '&type=' + tipo + (tipo === 'tv' ? '&s=1&e=1' : '') + '&hud=0';
-        return {
-          id: r.id,
-          type: tipo,
-          title: r.title || r.name || 'Sem título',
-          original_title: r.original_title || r.original_name || '',
-          year: ano,
-          rating: r.vote_average ? Number(r.vote_average.toFixed(1)) : null,
-          poster: r.poster_path ? 'https://image.tmdb.org/t/p/w500' + r.poster_path : '',
-          cinema_url_clean: urlLimpa
-        };
-      });
-      fonte = 'DarkFlix Busca';
-      desenharCatalogo();
-    }).catch(function () {
-      itensBusca = null;
-      desenharCatalogo();
-    });
+      'Catálogo: ' + fonte + ' · ' + visiveis.length + ' de ' + itens.length +
+      ' vídeo(s). Vídeos de demonstração gratuitos/open-source (Blender Foundation).';
   }
   function carregarCatalogo() {
     if (!CATALOG_API_URL || !window.fetch) { desenharCatalogo(); return; }
@@ -226,11 +185,11 @@
     }).then(function (data) {
       if (data && Array.isArray(data.items) && data.items.length) {
         itens = data.items;
-        fonte = 'DarkFlix API';
+        fonte = 'API própria';
       }
       desenharCatalogo();
     }).catch(function () {
-      fonte = 'DarkFlix (offline/cache)';
+      fonte = 'demonstração Blender (a API não respondeu)';
       desenharCatalogo();
     });
   }
@@ -269,6 +228,8 @@
     sessao.hidden = false;
     reabrirBtn.hidden = true;
     var iframe = player();
+    /* Troca de vídeo sem recarregar a página: avisa o player
+       por postMessage e aponta o iframe para o novo vídeo. */
     try {
       if (iframe.contentWindow)
         iframe.contentWindow.postMessage(
@@ -296,7 +257,7 @@
 
   /* Eventos do player (ready/loaded/error) via postMessage. */
   window.addEventListener('message', function (event) {
-    if (!event.data || (event.data.source !== 'darkflix-cinema' && event.data.source !== 'cinema-virtual')) return;
+    if (!event.data || event.data.source !== 'cinema-virtual') return;
     ultimoEvento = String(event.data.event || '');
     if (ultimoEvento === 'error' && atual)
       sessao.querySelector('.cv-nome').textContent =
@@ -309,26 +270,14 @@
     reabrirBtn.hidden = true;
     sessao.hidden = false;
   });
-  catalogo.querySelector('.cv-busca').addEventListener('input', function () {
-    var termo = this.value.trim();
-    if (!termo) {
-      itensBusca = null;
-      fonte = 'DarkFlix API';
-      desenharCatalogo();
-      return;
-    }
-    desenharCatalogo();
-    clearTimeout(buscaTimer);
-    buscaTimer = setTimeout(function () { buscarNaDarkFlix(termo); }, 350);
-  });
+  catalogo.querySelector('.cv-busca').addEventListener('input', desenharCatalogo);
   catalogo.addEventListener('click', function (ev) {
     if (ev.target === catalogo) { fecharCatalogo(); return; }
     var fechar = ev.target.closest ? ev.target.closest('[data-cv="fechar-catalogo"]') : null;
     if (fechar) { fecharCatalogo(); return; }
     var card = ev.target.closest ? ev.target.closest('[data-cv-filme]') : null;
     if (!card) return;
-    var pool = listaAtiva().concat(itens);
-    var item = pool.find(function (i) { return String(i.id) === card.dataset.cvFilme; });
+    var item = itens.find(function (i) { return String(i.id) === card.dataset.cvFilme; });
     assistir(item);
   });
   sessao.addEventListener('click', function (ev) {
@@ -386,8 +335,7 @@
     },
     abrirCatalogo: abrirCatalogo,
     assistir: function (id) {
-      var pool = listaAtiva().concat(itens);
-      assistir(pool.find(function (i) { return String(i.id) === String(id); }));
+      assistir(itens.find(function (i) { return String(i.id) === String(id); }));
     },
     sair: sairDaSessao,
     minimizar: minimizarSessao
