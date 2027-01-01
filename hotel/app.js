@@ -325,26 +325,37 @@ function mostrarTitulo() {
 
 // ---------- Móvel selecionado
 
+// Par de teleporte nas minhas salas ou nas públicas (passagem
+// Bilheteria <-> Cinema Aurora): { salaObj, movel } ou null.
+function destinoTeleporte(m) {
+    if (m.par == null) return null;
+    for (const salaObj of [...estado.salas, ...salasPublicas]) {
+        const outro = salaObj.moveis.find(x => x !== m && x.par === m.par);
+        if (outro) return { salaObj, movel: outro };
+    }
+    return null;
+}
+
 function mostrarMovel(m) {
     $('#movel').hidden = !m;
     if (!m) return;
     abrirPainel(null);
     $('#movel h2').after($('#vitrine')); $('#cartao').hidden = true; $('#vitrine').hidden = false; expor(m.classe, {});
     const i = catalogo.get(m.classe), v = motor.visual(m.classe);
-    const tele = i.cat === 'teleport', par = acharPar(estado.salas, m), especial = wired.ehEspecial(m);
+    const tele = i.cat === 'teleport' || m.classe === 'cine_teleport1', par = destinoTeleporte(m), especial = wired.ehEspecial(m);
     // Bilheteria do Cinema Aurora: cabine e balcão entregam o bilhete,
     // cartaz escolhe o filme. Só nesta sala pública.
-    const noCinema = salaAtualObj?.id === 'pub-cinema';
+    const noCinema = salaAtualObj?.id === 'pub-bilheteria';
     const bilheteria = noCinema && ['cine_ticket_booth', 'exe_bardesk'].includes(m.classe);
     const cartaz = noCinema && m.classe.startsWith('cine_pstr_');
     $('#movel h2').textContent = bilheteria ? 'Bilheteria' : i.nome;
     $('#movel .cartao > p').textContent = bilheteria
         ? 'Pegue aqui o bilhete simulado da próxima sessão, sem cobrança. Escolha o filme clicando num cartaz.'
         : cartaz ? `Cartaz do filme ${i.nome}. Use para escolher este filme no bilhete.`
-        : !tele ? i.desc : par ? `Leva para: ${par.sala === estado.atual ? 'esta sala' : estado.salas[par.sala].nome}` : 'O par deste teleporte está no inventário.';
-    $('[data-acao=usar]').textContent = bilheteria ? 'Pegar bilhete' : cartaz ? 'Escolher filme'
+        : !tele ? i.desc : par ? `Passagem livre para: ${par.salaObj === salaAtualObj ? 'esta sala' : par.salaObj.nome}` : 'O par deste teleporte está no inventário.';
+    $('[data-acao=usar]').textContent = bilheteria ? 'Pegar bilhete' : cartaz ? 'Escolher filme' : tele && par ? `Passar para ${par.salaObj.nome}`
         : ehWired(m) || especial ? 'Configurar' : wired.ehHighscore(m) ? 'Ver recordes' : wired.ehRoda(m) ? 'Girar roda' : 'Usar';
-    $('[data-acao=usar]').disabled = !bilheteria && !cartaz && !ehWired(m) && !especial && !wired.ehHighscore(m) && !wired.ehRoda(m) && !ehRelogio(m) && (!v || wired.ehPlacar(m) || !tele && v.estados.length < 2);
+    $('[data-acao=usar]').disabled = !bilheteria && !cartaz && !(tele && par) && !ehWired(m) && !especial && !wired.ehHighscore(m) && !wired.ehRoda(m) && !ehRelogio(m) && (!v || wired.ehPlacar(m) || !tele && v.estados.length < 2);
     const podeEditar = ehDonoSala();
     $('[data-acao=girar]').disabled = !podeEditar || !v || v.direcoes.length < 2 || !!m.lado;
     $('[data-acao=mover]').disabled = !podeEditar;
@@ -360,22 +371,24 @@ async function usar(m, tag) {
     // Bilheteria do Cinema Aurora: cartaz escolhe o filme; cabine e
     // balcão entregam o bilhete simulado da próxima sessão (sem
     // cobrança fingida), andando até a ponta do balcão.
-    if (salaAtualObj?.id === 'pub-cinema' && m.classe.startsWith('cine_pstr_')) {
+    if (salaAtualObj?.id === 'pub-bilheteria' && m.classe.startsWith('cine_pstr_')) {
         estado.filmeCinema = catalogo.get(m.classe).nome;
         salvar();
-        return avisar(`Filme escolhido: ${estado.filmeCinema}. Pegue o bilhete na bilheteria, atrás da última fileira.`, 6000);
+        return avisar(`Filme escolhido: ${estado.filmeCinema}. Pegue o bilhete no balcão, seguindo a fila de cordas.`, 6000);
     }
-    if (salaAtualObj?.id === 'pub-cinema' && ['cine_ticket_booth', 'exe_bardesk'].includes(m.classe)) {
-        const cabines = salaAtualObj.moveis.filter(x => x.classe === 'cine_ticket_booth');
-        const alvo = cabines.sort((a, b) => b.x - a.x)[0] ?? m;
-        if (!await chegarPerto(alvo)) return avisar('Não consegui chegar à bilheteria. Siga a fila de cordas no fundo da sala.', 6000);
+    if (salaAtualObj?.id === 'pub-bilheteria' && ['cine_ticket_booth', 'exe_bardesk'].includes(m.classe)) {
+        // Cliente fica na frente do balcão (meio da fila), não atrás
+        // das cabines: alvo é o balcão central.
+        const balcoes = salaAtualObj.moveis.filter(x => x.classe === 'exe_bardesk');
+        const alvo = balcoes.sort((a, b) => Math.abs(a.x - 7) - Math.abs(b.x - 7))[0] ?? m;
+        if (!await chegarPerto(alvo)) return avisar('Não consegui chegar à bilheteria. Siga a fila de cordas até o balcão.', 6000);
         const filme = estado.filmeCinema || 'Kill Bobba';
         const sessao = new Date(Date.now() + 3600e3);
         sessao.setMinutes(0, 0, 0);
         const hora = sessao.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
         estado.bilheteCinema = { filme, sessao: sessao.toISOString(), compradoEm: new Date().toISOString(), simulado: true };
         salvar();
-        return avisar(`Bilhete simulado: ${filme}, sessão das ${hora}, Cinema Aurora. Sem cobrança; sente-se numa fileira para a sessão.`, 9000);
+        return avisar(`Bilhete simulado: ${filme}, sessão das ${hora}, Cinema Aurora. Sem cobrança; passe pelo teleporte para o Cinema Aurora e sente-se numa fileira.`, 9000);
     }
     if (ehWired(m)) return wired.configurar(m);
     if (wired.ehEspecial(m)) return wired.configurarEspecial(m);
@@ -384,7 +397,7 @@ async function usar(m, tag) {
     if (wired.ehHighscore(m)) { motor.usar(m); wired.abrirHighscore(m); return wired.disparar({ tipo: 'usado', mobi: m }); }
     if (wired.ehRoda(m)) { wired.girarRoda(m); return wired.disparar({ tipo: 'usado', mobi: m }); }
     if (ehRelogio(m)) { wired.usarRelogio(m, tag); return wired.disparar({ tipo: 'usado', mobi: m }); }
-    if (catalogo.get(m.classe).cat === 'teleport') return teleportar(m);
+    if (catalogo.get(m.classe).cat === 'teleport' || m.classe === 'cine_teleport1') return teleportar(m);
     if (m.classe === 'wf_box') {
         const dx = Math.sign(m.x - eu.casa[0]), dy = Math.sign(m.y - eu.casa[1]);
         if (Math.abs(m.x - eu.casa[0]) + Math.abs(m.y - eu.casa[1]) === 1) {
@@ -485,7 +498,7 @@ let pedidoDeViagem = 0;
 
 async function teleportar(m) {
     if (viajando || wired.congelado) return;
-    let par = acharPar(estado.salas, m);
+    let par = destinoTeleporte(m);
     if (!par) return avisar('O par deste teleporte está no inventário. Coloque-o em uma sala.');
     const { sala } = motor, pedido = ++pedidoDeViagem, info = catalogo.get(m.classe), { dentro, frente } = entradaDe(m, info);
     // A pessoa pode trocar de sala ou mexer no móvel enquanto o boneco anda.
@@ -499,10 +512,10 @@ async function teleportar(m) {
         if (!na(dentro)) { mudar(m, 1); await espera(200); motor.andar(eu, ...dentro); await parado(); }
         if (!noLugar() || !na(dentro)) return;
         mudar(m, 2); await espera(700);
-        par = acharPar(estado.salas, m);
+        par = destinoTeleporte(m);
         if (!noLugar() || !par) return;
         mudar(m, 0); mudar(par.movel, 2);
-        if (par.sala !== estado.atual) entrar(par.sala, par.movel);
+        if (par.salaObj !== salaAtualObj) entrar(par.salaObj, par.movel);
         else { eu.casa = entradaDe(par.movel, info).dentro; eu.dir = par.movel.dir; motor.assentar(); enquadrar(); }
         const chegou = motor.sala;
         await espera(700);
