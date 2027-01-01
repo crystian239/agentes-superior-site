@@ -94,7 +94,7 @@ export const SALAS_PUBLICAS = [
         // tapete vermelho, projetor atrás da última fileira.
         id: 'pub-cinema',
         nome: 'Cinema Aurora',
-        desc: 'Sala de cinema do Hotel Aurora: tela grande, fileiras de assentos, corredor no meio, bilheteria com balcão, cartazes e fila na entrada da sala, e pipoca. Escolha o filme no cartaz, pegue o bilhete na bilheteria e sente para a sessão.',
+        desc: 'Sala de cinema do Hotel Aurora: tela grande, fileiras de assentos, corredor no meio e pipoca. A bilheteria fica no cômodo separado ao lado, com passagem livre pelo teleporte no fundo do corredor.',
         categoria: 'Cinema',
         etiquetas: ['cinema', 'filme', 'pipoca', 'sessao'],
         planta: 'ampla',
@@ -117,23 +117,48 @@ export const SALAS_PUBLICAS = [
             ['cine_ticket_booth', 1, 12, 4], ['cine_soda', 2, 12], ['sound_set_37', 3, 12],
             ['cine_projector', 7, 12, 0],
             ['cine_bigcorn', 13, 12], ['cine_popcorn', 14, 12, 6],
-            // Bilheteria na entrada (v4.11): cabine e balcão no saguão
-            // no saguão atrás da última fileira, fila de cordas
-            // pelo corredor do meio até o balcão, placa na ponta.
-            // Nada do que já estava aprovado muda de lugar.
-            ['cine_ticket_booth', 9, 11, 4], ['cine_vipsign', 14, 11, 4],
-            ...fila('exe_bardesk', 11, [10, 11, 12, 13], 4),
-            ['rope_divider', 4, 11, 2], ['rope_divider', 6, 11, 2], ['rope_divider', 8, 11, 2],
-            ['cine_star', 4, 11], ['cine_star', 6, 11], ['cine_star', 8, 11],
-            // Cartazes dos filmes e luzes de cinema nas paredes, peças
-            // oficiais cine_pstr_*/cine_light1 do mesmo conjunto.
-            ['cine_pstr_1', 0, 0, 2, { lado: 'e', linha: 1, pos: 8, alt: 96, ordem: 1 }],
-            ['cine_pstr_2', 0, 0, 2, { lado: 'e', linha: 1, pos: 9, alt: 96, ordem: 2 }],
-            ['cine_pstr_16', 0, 0, 2, { lado: 'e', linha: 1, pos: 10, alt: 96, ordem: 3 }],
-            ['cine_pstr_4', 0, 0, 2, { lado: 'e', linha: 1, pos: 11, alt: 96, ordem: 4 }],
-            ['cine_light1', 0, 0, 2, { lado: 'e', linha: 1, pos: 12, alt: 110, ordem: 5 }],
-            ['cine_pstr_3', 0, 0, 4, { lado: 'd', linha: 1, pos: 13, alt: 96, ordem: 6 }],
-            ['cine_pstr_20', 0, 0, 4, { lado: 'd', linha: 1, pos: 14, alt: 96, ordem: 7 }],
+            // Passagem livre para a Bilheteria (cômodo separado): só o
+            // teleporte entra no corredor; nada aprovado muda de lugar.
+            ['cine_teleport1', 7, 11, 0, { par: 411 }],
+        ],
+    },
+    {
+        // Bilheteria em cômodo separado e grande (correção do dono):
+        // só bilheteria aqui dentro — cabines, balcão comprido,
+        // cartazes dos filmes nas paredes e fila de cordas no meio.
+        // Passagem livre para o Cinema Aurora pelo teleporte.
+        id: 'pub-bilheteria',
+        nome: 'Bilheteria do Cinema',
+        desc: 'Cômodo separado só da bilheteria: escolha o filme nos cartazes, siga a fila de cordas, pegue o bilhete no balcão e passe livre para o Cinema Aurora pelo teleporte.',
+        categoria: 'Cinema',
+        etiquetas: ['bilheteria', 'cinema', 'filme', 'bilhete'],
+        planta: 'ampla',
+        piso: '#241a2e',
+        parede: '#571f2e',
+        maxPessoas: 60,
+        itens: [
+            // Tapete vermelho e estrelas da fila até o balcão
+            ['pixel_carpet_red', 7, 5], ['pixel_carpet_red', 7, 8], ['pixel_carpet_red', 7, 11],
+            ['cine_star', 7, 4], ['cine_star', 7, 7], ['cine_star', 7, 10],
+            // Cabines atrás do balcão comprido, placa na ponta
+            ['cine_ticket_booth', 3, 1, 4], ['cine_ticket_booth', 5, 1, 4],
+            ['cine_ticket_booth', 7, 1, 4], ['cine_ticket_booth', 9, 1, 4],
+            ['cine_ticket_booth', 11, 1, 4], ['cine_vipsign', 13, 3, 4],
+            ...fila('exe_bardesk', 3, [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], 4),
+            // Fila de cordas dos dois lados do tapete
+            ['rope_divider', 4, 5, 2], ['rope_divider', 4, 7, 2], ['rope_divider', 4, 9, 2],
+            ['rope_divider', 10, 5, 2], ['rope_divider', 10, 7, 2], ['rope_divider', 10, 9, 2],
+            // Passagem livre para o Cinema Aurora
+            ['cine_teleport1', 13, 11, 6, { par: 411 }],
+            // Cartazes dos filmes e luzes de cinema nas duas paredes
+            ['cine_pstr_1', 0, 0, 2, { lado: 'd', linha: 1, pos: 2, alt: 96, ordem: 1 }],
+            ['cine_pstr_2', 0, 0, 2, { lado: 'd', linha: 1, pos: 4, alt: 96, ordem: 2 }],
+            ['cine_pstr_16', 0, 0, 2, { lado: 'd', linha: 1, pos: 6, alt: 96, ordem: 3 }],
+            ['cine_pstr_4', 0, 0, 2, { lado: 'd', linha: 1, pos: 8, alt: 96, ordem: 4 }],
+            ['cine_pstr_3', 0, 0, 2, { lado: 'd', linha: 1, pos: 10, alt: 96, ordem: 5 }],
+            ['cine_pstr_20', 0, 0, 2, { lado: 'd', linha: 1, pos: 12, alt: 96, ordem: 6 }],
+            ['cine_light1', 0, 0, 2, { lado: 'e', linha: 1, pos: 3, alt: 110, ordem: 7 }],
+            ['cine_light1', 0, 0, 2, { lado: 'e', linha: 1, pos: 9, alt: 110, ordem: 8 }],
         ],
     },
     {
