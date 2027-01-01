@@ -94,7 +94,7 @@ export const SALAS_PUBLICAS = [
         // tapete vermelho, projetor atrás da última fileira.
         id: 'pub-cinema',
         nome: 'Cinema Aurora',
-        desc: 'Sala de cinema do Hotel Aurora: tela grande, fileiras de assentos, corredor no meio, bilheteria e pipoca. Chame os agentes cadastrados e sente para a sessão.',
+        desc: 'Sala de cinema do Hotel Aurora: tela grande, fileiras de assentos, corredor no meio, bilheteria com balcão, cartazes e fila na entrada da sala, e pipoca. Escolha o filme no cartaz, pegue o bilhete na bilheteria e sente para a sessão.',
         categoria: 'Cinema',
         etiquetas: ['cinema', 'filme', 'pipoca', 'sessao'],
         planta: 'ampla',
@@ -117,6 +117,23 @@ export const SALAS_PUBLICAS = [
             ['cine_ticket_booth', 1, 12, 4], ['cine_soda', 2, 12], ['sound_set_37', 3, 12],
             ['cine_projector', 7, 12, 0],
             ['cine_bigcorn', 13, 12], ['cine_popcorn', 14, 12, 6],
+            // Bilheteria na entrada (v4.11): cabine e balcão no saguão
+            // no saguão atrás da última fileira, fila de cordas
+            // pelo corredor do meio até o balcão, placa na ponta.
+            // Nada do que já estava aprovado muda de lugar.
+            ['cine_ticket_booth', 9, 11, 4], ['cine_vipsign', 14, 11, 4],
+            ...fila('exe_bardesk', 11, [10, 11, 12, 13], 4),
+            ['rope_divider', 4, 11, 2], ['rope_divider', 6, 11, 2], ['rope_divider', 8, 11, 2],
+            ['cine_star', 4, 11], ['cine_star', 6, 11], ['cine_star', 8, 11],
+            // Cartazes dos filmes e luzes de cinema nas paredes, peças
+            // oficiais cine_pstr_*/cine_light1 do mesmo conjunto.
+            ['cine_pstr_1', 0, 0, 2, { lado: 'e', linha: 1, pos: 8, alt: 96, ordem: 1 }],
+            ['cine_pstr_2', 0, 0, 2, { lado: 'e', linha: 1, pos: 9, alt: 96, ordem: 2 }],
+            ['cine_pstr_16', 0, 0, 2, { lado: 'e', linha: 1, pos: 10, alt: 96, ordem: 3 }],
+            ['cine_pstr_4', 0, 0, 2, { lado: 'e', linha: 1, pos: 11, alt: 96, ordem: 4 }],
+            ['cine_light1', 0, 0, 2, { lado: 'e', linha: 1, pos: 12, alt: 110, ordem: 5 }],
+            ['cine_pstr_3', 0, 0, 4, { lado: 'd', linha: 1, pos: 13, alt: 96, ordem: 6 }],
+            ['cine_pstr_20', 0, 0, 4, { lado: 'd', linha: 1, pos: 14, alt: 96, ordem: 7 }],
         ],
     },
     {
