@@ -9,7 +9,7 @@
    demonstração abaixo. PLAYER_URL_PADRAO é o padrão da URL do
    player: {cinema_url_clean}, {id} e {type} são trocados
    pelos dados do item escolhido.
-   Minimizar a sessão não para o vídeo: ele segue tocando e o
+   Minimizar a sessão não para o vídeo: ele segue tocando, espelhado e sincronizado na tela cine_screen dentro do jogo (igual aos trailers), e o
    botão "Abrir sessão" traz a tela de volta. Sair da sessão
    limpa o iframe (about:blank) e fecha o player. Sair do
    Cinema/Bilheteria também encerra, para o som não vazar. */
@@ -99,7 +99,11 @@
     'border:2px solid rgba(255,233,168,.35);background:#2a1430;color:#ffe9a8;' +
     'cursor:pointer;min-height:38px;padding:6px 11px;font-size:12.5px;flex:none}' +
     '#sessao-cinema .sair{background:#7a1f1f;border-color:#ffb3a8;color:#fff}' +
-    '#sessao-cinema iframe{flex:1;width:100%;border:0;background:#000}' +
+    '#sessao-cinema iframe,#sessao-cinema video{flex:1;width:100%;border:0;background:#000;min-height:0}' +
+    '#sessao-cinema [hidden]{display:none}' +
+    '#cinema-virtual-jogo{position:fixed;left:0;top:0;z-index:41;width:192px;height:136px;transform-origin:0 0;pointer-events:none;background:#000;overflow:hidden}' +
+    '#cinema-virtual-jogo[hidden]{display:none}' +
+    '#cinema-virtual-jogo video{width:100%;height:100%;object-fit:cover;display:block}' +
     '#sessao-cinema-abrir{position:fixed;bottom:64px;left:50%;transform:translateX(-50%);z-index:91;' +
     'font-family:system-ui,sans-serif;font-weight:900;font-size:13px;cursor:pointer;color:#fff7e0;' +
     'background:#1d6b2a;border:2px solid #a6f750;border-radius:999px;padding:9px 16px;' +
@@ -141,7 +145,8 @@
     '<iframe id="sessao-cinema-player" title="Player da sessão de cinema" ' +
     'allow="autoplay; encrypted-media; gyroscope; picture-in-picture; fullscreen" ' +
     'referrerpolicy="no-referrer-when-downgrade" allowfullscreen ' +
-    'style="width:100%;height:100%;border:0;background:#000"></iframe>';
+    'style="width:100%;height:100%;border:0;background:#000"></iframe>' +
+    '<video id="sessao-cinema-video" title="Vídeo da sessão de cinema" controls playsinline hidden></video>';
 
   var reabrirBtn = document.createElement('button');
   reabrirBtn.id = 'sessao-cinema-abrir';
@@ -149,13 +154,65 @@
   reabrirBtn.hidden = true;
   reabrirBtn.textContent = '🎬 Abrir sessão';
 
+  var telaJogo = document.createElement('div');
+  telaJogo.id = 'cinema-virtual-jogo';
+  telaJogo.hidden = true;
+  telaJogo.setAttribute('aria-hidden', 'true');
+  telaJogo.innerHTML = '<video id="cinema-virtual-jogo-video" muted playsinline></video>';
   function montar() {
     if (!document.body) return;
-    [abrirBtn, catalogo, sessao, reabrirBtn].forEach(function (el) {
+    [abrirBtn, catalogo, sessao, reabrirBtn, telaJogo].forEach(function (el) {
       if (!el.isConnected) document.body.appendChild(el);
     });
   }
   function player() { return document.getElementById('sessao-cinema-player'); }
+  function videoPrincipal() { return document.getElementById('sessao-cinema-video'); }
+  function videoJogo() { return document.getElementById('cinema-virtual-jogo-video'); }
+  var quadroPosicao = null, sincronia = null, posicaoJogo = null;
+  /* Mesma matriz dos trailers: retângulo interno 192x136 da
+     cine_screen, seguindo câmera/zoom/arrasto a cada quadro. */
+  function posicionarTelaJogo() {
+    quadroPosicao = null;
+    if (!sessaoAberta || salaAtual !== 'Cinema Aurora') {
+      telaJogo.hidden = true; posicaoJogo = null; return;
+    }
+    quadroPosicao = requestAnimationFrame(posicionarTelaJogo);
+    var motor = window.motor;
+    var movel = motor && motor.sala && motor.sala.dados &&
+      motor.sala.dados.moveis.find(function (m) {
+        return m.classe.split('*')[0] === 'cine_screen';
+      });
+    if (!motor || !movel || !motor.paraTela) {
+      telaJogo.hidden = true; posicaoJogo = null; return;
+    }
+    var espelho = movel.dir === 2;
+    var origemMundo = [(movel.x - movel.y) * 32, (movel.x + movel.y) * 16 - (movel.z || 0) * 32];
+    var canto = espelho ? [-160, -74] : [-32, -170];
+    var zoom = motor.camera.zoom;
+    var tela = motor.paraTela(origemMundo[0] + canto[0], origemMundo[1] + canto[1]);
+    var ret = motor.canvas.getBoundingClientRect();
+    var x = ret.left + tela[0], y = ret.top + tela[1];
+    var inclinacao = (espelho ? -0.5 : 0.5) * zoom;
+    telaJogo.style.transform = 'matrix(' + zoom + ',' + inclinacao +
+      ',0,' + zoom + ',' + x + ',' + y + ')';
+    telaJogo.hidden = false;
+    posicaoJogo = { x: x, y: y, zoom: zoom, inclinacao: inclinacao, dir: movel.dir };
+  }
+  function sincronizarJogo() {
+    var v = videoPrincipal(), j = videoJogo();
+    if (!sessaoAberta || !v || !j || v.hidden) return;
+    j.muted = true;
+    if (Math.abs((j.currentTime || 0) - (v.currentTime || 0)) > 0.35) {
+      try { j.currentTime = v.currentTime || 0; } catch (e) {}
+    }
+    j.playbackRate = v.playbackRate || 1;
+    if (v.paused || v.ended) { if (!j.paused) j.pause(); }
+    else if (j.paused) j.play().catch(function () {});
+  }
+  function ligarEspelhoJogo() {
+    if (!quadroPosicao) quadroPosicao = requestAnimationFrame(posicionarTelaJogo);
+    if (!sincronia) sincronia = setInterval(sincronizarJogo, 500);
+  }
 
   /* ---------- catálogo ---------- */
   function desenharCatalogo() {
@@ -235,11 +292,29 @@
         iframe.contentWindow.postMessage(
           { action: 'play', id: item.id, type: item.type || 'movie', hud: 0 }, '*');
     } catch (e) {}
-    iframe.src = urlPlayer(item);
+    var url = urlPlayer(item), v = videoPrincipal(), j = videoJogo();
+    if (/\.(mp4|webm)(\?|$)/i.test(url)) {
+      /* Vídeo direto: player principal controlável + espelho mudo
+         na tela do jogo, mesmo ponto/pausa/velocidade. */
+      iframe.src = 'about:blank'; iframe.hidden = true;
+      v.hidden = false; v.src = url;
+      j.src = url; j.muted = true;
+      v.play().catch(function () {});
+      j.play().catch(function () {});
+      ligarEspelhoJogo(); sincronizarJogo();
+    } else {
+      v.pause(); v.removeAttribute('src'); v.load(); v.hidden = true;
+      j.pause(); j.removeAttribute('src'); j.load(); telaJogo.hidden = true;
+      iframe.hidden = false; iframe.src = url;
+    }
   }
   function sairDaSessao() {
     var iframe = player();
     if (iframe) iframe.src = 'about:blank';
+    [videoPrincipal(), videoJogo()].forEach(function (v) {
+      if (v) { v.pause(); v.removeAttribute('src'); v.load(); }
+    });
+    telaJogo.hidden = true;
     sessaoAberta = false;
     sessaoMinimizada = false;
     atual = null;
@@ -331,7 +406,13 @@
                iframeSrc: iframe ? iframe.src : '',
                iframeAllow: iframe ? iframe.getAttribute('allow') : '',
                ultimoEvento: ultimoEvento,
-               botaoVisivel: !abrirBtn.hidden };
+               botaoVisivel: !abrirBtn.hidden,
+               videoSrc: videoPrincipal() ? videoPrincipal().src : '',
+               tempo: videoPrincipal() ? videoPrincipal().currentTime : 0,
+               telaJogo: { visivel: !telaJogo.hidden, posicao: posicaoJogo,
+                           transform: telaJogo.style.transform || '',
+                           tempo: videoJogo() ? videoJogo().currentTime : 0,
+                           mudo: videoJogo() ? videoJogo().muted : true } };
     },
     abrirCatalogo: abrirCatalogo,
     assistir: function (id) {
