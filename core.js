@@ -136,38 +136,189 @@
       (menina ? 'ch-630-' : 'ch-255-') + cor + '.' +
       (menina ? 'lg-710-110.sh-735-62' : 'lg-280-110.sh-305-62');
   }
-  function agentesParaHotel(agents, participantes){
-    var porId = {}, saida = [];
+  function agentesParaHotel(agents, participantes, presenca, agora){
+    var porId = {}, porNome = {}, saida = [];
+    function chaveNome(nome){
+      return String(nome || '').trim().toLowerCase()
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    }
+    function acrescentar(item){
+      // Gerente cadastrado e Muse Principal da Sala sao a mesma
+      // identidade, mesmo com identificadores diferentes.
+      var ehGerente = /^(gerente|muse principal)$/
+          .test(chaveNome(item.nome)) &&
+        chaveNome(item.funcao) === 'gerente';
+      if (ehGerente) {
+        item = Object.assign({}, item, { id:'muse-principal' });
+        if (porNome.gerente) return;
+      }
+      if (porId[item.id] || porNome[chaveNome(item.nome)]) return;
+      porId[item.id] = item; porNome[chaveNome(item.nome)] = item;
+      if (ehGerente) porNome.gerente = item;
+      saida.push(item);
+    }
     agentesCadastrados(agents).forEach(function(a){
       if (a.status === 'pausado') return;
-      var item = { id:String(a.id), nome:String(a.name),
+      acrescentar({ id:String(a.id), nome:String(a.name),
         funcao:roleLabel(a.role), cor:a.color || '#2e9e4f',
         sexo:a.sexo === 'menina' ? 'menina' : 'menino',
         cabelo:a.cabelo || '', figura:figuraAgenteCadastrado(a),
-        plataforma:a.platform || '', origem:'cadastro' };
-      porId[item.id] = item; saida.push(item);
+        plataforma:a.platform || '', origem:'cadastro' });
     });
     (participantes || []).forEach(function(p){
       if (!p || !p.agente_id || p.agente_id === 'dono' ||
           p.ativa === false || p.papel === 'convidado' ||
           p.papel === 'dono') return;
       var id = String(p.agente_id);
-      if (porId[id]) return;
       var local = (agents || []).find(function(a){
         return a && String(a.id) === id; });
       // Participante da Sala e cadastro real; visual local, se houver,
       // continua valendo mesmo quando o perfil local era da ponte.
       var base = local || { id:id, name:p.nome, role:p.funcao,
         color:id === 'muse-principal' ? '#A6F750' : '#4CC9F0' };
-      var item = { id:id, nome:String(p.nome || base.name || id),
+      acrescentar({ id:id, nome:String(p.nome || base.name || id),
         funcao:String(p.funcao || roleLabel(base.role)),
         cor:base.color || '#2e9e4f',
         sexo:base.sexo === 'menina' ? 'menina' : 'menino',
         cabelo:base.cabelo || '', figura:figuraAgenteCadastrado(base),
-        plataforma:base.platform || '', origem:'sala' };
-      porId[id] = item; saida.push(item);
+        plataforma:base.platform || '', origem:'sala' });
+    });
+    // v4.03: presenca ativa da Sala tambem e cadastro real. Sem isto,
+    // Gerente/Testador presentes na Sala nao viravam boneco quando o
+    // perfil local era exemplo ou o participante seguro nao estava
+    // listado neste aparelho; so quem ja estava cadastrado localmente
+    // (ex.: Programador) aparecia no Lobby. Nenhum nome e inventado:
+    // sem presenca, nenhum boneco nasce daqui.
+    var linhas = Array.isArray(presenca) ? presenca
+      : Object.keys(presenca || {}).map(function(id){
+          return Object.assign({ agente_id:id }, presenca[id]); });
+    var referencia = agora || Date.now();
+    linhas.forEach(function(p){
+      if (!p || !p.agente_id || p.agente_id === 'dono' ||
+          p.agente_id === 'sistema' ||
+          /^convidado-/.test(String(p.agente_id))) return;
+      var status = String(p.status || 'ativo').toLowerCase();
+      if (/pausad|offline|inativ|ausente/.test(status)) return;
+      var visto = presenceTime(p);
+      if (visto && referencia - visto > 30 * 60 * 1000) return;
+      var id = String(p.agente_id);
+      var nome = String(p.autor_nome || p.nome || nameOf(id, agents));
+      var local = (agents || []).find(function(a){
+        return a && (String(a.id) === id ||
+          chaveNome(a.name) === chaveNome(nome)); });
+      if (local && local.status === 'pausado') return;
+      var base = local || { id:id, name:nome, role:p.funcao,
+        color:id === 'muse-principal' ? '#A6F750' : '#4CC9F0' };
+      acrescentar({ id:id, nome:nome,
+        funcao:String(p.funcao || roleLabel(base.role) || 'Agente'),
+        cor:base.color || '#2e9e4f',
+        sexo:base.sexo === 'menina' ? 'menina' : 'menino',
+        cabelo:base.cabelo || '', figura:figuraAgenteCadastrado(base),
+        plataforma:base.platform || '', origem:'presenca-sala' });
     });
     return saida;
+  }
+  // v4.04: unifica Gerente cadastrado x Muse Principal da Sala.
+  // Historico nao e apagado: mensagens/tarefas/mural/presenca dos
+  // identificadores antigos passam para muse-principal e os nomes
+  // antigos ficam registrados em aliases/identidadesAntigas.
+  function unificarIdentidadeGerente(dados){
+    dados = dados || {};
+    var agents = dados.agents || [];
+    function chave(v){
+      return String(v || '').trim().toLowerCase()
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    }
+    function ehGerente(a){
+      return a && (a.id === 'muse-principal' ||
+        ((chave(a.name) === 'gerente' ||
+          chave(a.name) === 'muse principal') &&
+         chave(roleLabel(a.role)) === 'gerente'));
+    }
+    var candidatos = agents.filter(ehGerente);
+    var temPrincipal = candidatos.some(function(a){
+      return a.id === 'muse-principal' ||
+        chave(a.name) === 'muse principal'; }) ||
+      !!(dados.presence && dados.presence['muse-principal']) ||
+      (dados.participantes || []).some(function(p){
+        return p && p.agente_id === 'muse-principal'; });
+    if (!candidatos.length || !temPrincipal)
+      return { mudou:false, canonico:'muse-principal', antigos:[] };
+    candidatos.sort(function(a, b){
+      return (agenteCadastrado(b) ? 1 : 0) -
+        (agenteCadastrado(a) ? 1 : 0) ||
+        (chave(b.name) === 'gerente') - (chave(a.name) === 'gerente') ||
+        (b.id === 'muse-principal') - (a.id === 'muse-principal');
+    });
+    var principal = candidatos[0];
+    var antigos = candidatos.map(function(a){ return String(a.id); })
+      .filter(function(id){ return id !== 'muse-principal'; });
+    var aliases = {};
+    candidatos.forEach(function(a){
+      if (a.name) aliases[a.name] = true;
+      (a.aliases || []).forEach(function(n){ aliases[n] = true; });
+      if (a.id !== 'muse-principal') {
+        Object.keys(a).forEach(function(k){
+          if (principal[k] === undefined || principal[k] === '' ||
+              principal[k] === null) principal[k] = a[k];
+        });
+        if (Array.isArray(a.fila) && principal.fila !== a.fila)
+          principal.fila = (principal.fila || []).concat(a.fila);
+        if (a.status === 'ativo') principal.status = 'ativo';
+        if ((a.lastActive || 0) > (principal.lastActive || 0))
+          principal.lastActive = a.lastActive;
+      }
+    });
+    aliases['Muse Principal'] = true;
+    if (!principal.name || principal.example) principal.name = 'Gerente';
+    principal.id = 'muse-principal';
+    principal.role = 'Gerente';
+    principal.example = false;
+    principal.cadastrado = true;
+    principal.origem = principal.origem === 'exemplo'
+      ? 'cadastro' : (principal.origem || 'cadastro');
+    principal.aliases = Object.keys(aliases);
+    principal.identidadesAntigas = Array.from(new Set(
+      (principal.identidadesAntigas || []).concat(antigos)));
+    dados.agents = agents.filter(function(a){
+      return a === principal || !ehGerente(a); });
+    function remapear(lista, campo){
+      (lista || []).forEach(function(item){
+        if (item && antigos.indexOf(String(item[campo])) >= 0)
+          item[campo] = 'muse-principal';
+      });
+    }
+    remapear(dados.messages, 'agentId');
+    remapear(dados.tasks, 'agentId');
+    remapear(dados.board, 'agentId');
+    if (dados.presence) {
+      var presencas = antigos.concat('muse-principal')
+        .map(function(id){ return dados.presence[id]; })
+        .filter(Boolean)
+        .sort(function(a, b){
+          return presenceTime(b) - presenceTime(a); });
+      antigos.forEach(function(id){ delete dados.presence[id]; });
+      if (presencas.length)
+        dados.presence['muse-principal'] = Object.assign(
+          {}, presencas[0], { agente_id:'muse-principal',
+            autor_nome:principal.name, funcao:'Gerente' });
+    }
+    if (Array.isArray(dados.participantes)) {
+      var visto = false;
+      dados.participantes = dados.participantes.filter(function(p){
+        if (!p || (p.agente_id !== 'muse-principal' &&
+            antigos.indexOf(String(p.agente_id)) < 0)) return true;
+        if (visto) return false;
+        visto = true;
+        p.agente_id = 'muse-principal';
+        p.nome = principal.name; p.funcao = 'Gerente';
+        p.papel = 'gerente';
+        return true;
+      });
+    }
+    return { mudou:antigos.length > 0 || candidatos.length > 1,
+      canonico:'muse-principal', antigos:antigos,
+      agente:principal };
   }
   function seedAgents(){
     var base = [
@@ -2010,6 +2161,7 @@
     buildPrompt:buildPrompt, contextText:contextText, workload:workload, seedAgents:seedAgents, VISUAIS_AGENTE:VISUAIS_AGENTE,
     agenteCadastrado:agenteCadastrado, agentesCadastrados:agentesCadastrados,
     figuraAgenteCadastrado:figuraAgenteCadastrado, agentesParaHotel:agentesParaHotel,
+    unificarIdentidadeGerente:unificarIdentidadeGerente,
     genTeamCode:genTeamCode, genCredential:genCredential,
     papelForRole:papelForRole, buildBadge:buildBadge,
     PRESENCE_FRESH_MS:PRESENCE_FRESH_MS,
