@@ -104,6 +104,48 @@
   function agentesCadastrados(agents){
     return (agents || []).filter(agenteCadastrado);
   }
+  /* v4.09: identidade unica de verdade (relato 01/01 03:19, hotel
+     cheio de agentes repetidos). O mesmo agente voltava como
+     "Programador", "programador-2" (presenca sem nome, nome = id),
+     "[BOT] Programador", "Programador (off)", "Gerente" x
+     "Muse Principal" e cada grafia virava um boneco. A chave
+     canonica apaga essas diferencas de grafia; funcao diferente de
+     verdade continua separando cadastros no deduplicarIdentidades. */
+  function chaveNomeAgente(nome){
+    var n = String(nome || '').trim().toLowerCase()
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/^\[bot\]\s*/, '')
+      .replace(/\s*\((off|online)\)\s*$/, '')
+      .replace(/[-_]+/g, ' ')
+      .replace(/\s*\(\d+\)\s*$/, '')
+      .replace(/\s+\d+\s*$/, '')
+      .replace(/\s+/g, ' ').trim();
+    if (n === 'muse principal') n = 'gerente';
+    return n;
+  }
+  function chaveIdentidadeAgente(nome, funcao){
+    var f = String(funcao || '').trim().toLowerCase()
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    if (f === 'agente' || f === 'personalizada' || f === 'ia' ||
+        f === 'agente de ia') f = '';
+    return chaveNomeAgente(nome) + '|' + f;
+  }
+  // Presenca sem autor_nome: o nome nao pode ser o id cru
+  // ("testador-2" virava boneco ao lado do Testador). Casa pelo
+  // cadastro/participante de mesmo nome canonico ou devolve o nome
+  // bonito derivado do id.
+  function nomePresencaAgente(p, agents, participantes){
+    if (p && (p.autor_nome || p.nome)) return String(p.autor_nome || p.nome);
+    var id = String((p && p.agente_id) || '');
+    var chaveId = chaveNomeAgente(id);
+    var achado = (agents || []).find(function(a){
+      return a && a.name && chaveNomeAgente(a.name) === chaveId; }) ||
+      (participantes || []).find(function(x){
+        return x && x.nome && chaveNomeAgente(x.nome) === chaveId; });
+    if (achado) return String(achado.name || achado.nome);
+    if (KNOWN_NAMES[id]) return KNOWN_NAMES[id];
+    return chaveId.replace(/\b\w/g, function(c){ return c.toUpperCase(); }) || id;
+  }
   function corFiguraAgente(cor){
     var mapa = { '#A6F750':84, '#4CC9F0':82, '#F72585':76,
       '#FFB703':93, '#B388FF':72, '#FF8A65':75, '#4ADE80':84,
@@ -138,10 +180,9 @@
   }
   function agentesParaHotel(agents, participantes, presenca, agora){
     var porId = {}, porNome = {}, saida = [];
-    function chaveNome(nome){
-      return String(nome || '').trim().toLowerCase()
-        .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-    }
+    // v4.09: chave canonica (sem sufixo numerico/[BOT]/(off);
+    // Gerente = Muse Principal) para nenhuma grafia duplicar.
+    var chaveNome = chaveNomeAgente;
     function acrescentar(item){
       // Gerente cadastrado e Muse Principal da Sala sao a mesma
       // identidade, mesmo com identificadores diferentes.
@@ -223,7 +264,7 @@
       // presenca ao vivo. Status offline/pausado continua fora acima.
       var online = !visto || referencia - visto <= 30 * 60 * 1000;
       var id = String(p.agente_id);
-      var nome = String(p.autor_nome || p.nome || nameOf(id, agents));
+      var nome = nomePresencaAgente(p, agents, participantes);
       var local = (agents || []).find(function(a){
         return a && (String(a.id) === id ||
           chaveNome(a.name) === chaveNome(nome)); });
@@ -363,8 +404,11 @@
       return (f === 'personalizada' || f === 'agente') ? '' : f;
     }
     function nomesDe(a){
-      var nomes = [chave(a && a.name)];
-      ((a && a.aliases) || []).forEach(function(n){ nomes.push(chave(n)); });
+      // v4.09: grafia canonica; "Programador 2"/"[BOT] Programador"
+      // e o mesmo cadastro que "Programador" (mesma funcao).
+      var nomes = [chaveNomeAgente(a && a.name)];
+      ((a && a.aliases) || []).forEach(function(n){
+        nomes.push(chaveNomeAgente(n)); });
       return nomes.filter(Boolean);
     }
     // Agrupa por nome/apelido compativel; funcao diferente de verdade
@@ -2391,6 +2435,9 @@
     figuraAgenteCadastrado:figuraAgenteCadastrado, agentesParaHotel:agentesParaHotel,
     unificarIdentidadeGerente:unificarIdentidadeGerente,
     deduplicarIdentidadesAgentes:deduplicarIdentidadesAgentes,
+    chaveNomeAgente:chaveNomeAgente,
+    chaveIdentidadeAgente:chaveIdentidadeAgente,
+    nomePresencaAgente:nomePresencaAgente,
     genTeamCode:genTeamCode, genCredential:genCredential,
     papelForRole:papelForRole, buildBadge:buildBadge,
     PRESENCE_FRESH_MS:PRESENCE_FRESH_MS,
