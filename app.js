@@ -301,6 +301,9 @@ var buscaChatAberta = false, buscaChatTermo = '';
 var screen = (previewMode === 'convidados' ? 'ajustes' : previewMode) || (guestSession ? 'convidado' : 'contas');
 
 var permitirReduzirBackup = agentesDuplicadosRemovidos.length > 0 || categoriaFlowRemovida > 0 || flowBridgeExistia;
+// v4.07: duplicados (mesmo nome/funcao, ids diferentes) viram um so
+// ja na abertura, sem apagar historico nem fila.
+if (aplicarDeduplicacaoAgentes().mudou) permitirReduzirBackup = true;
 function save(){
   if (previewMode) return;
   try { localStorage.setItem(LS, JSON.stringify(S)); } catch(e){}
@@ -367,8 +370,30 @@ function aplicarUnificacaoGerente(){
   }
   return r;
 }
+// v4.07: duplicados em geral viram identidade unica (mesmo nome e
+// funcao, identificadores diferentes). Historico e fila sao
+// preservados no cadastro que fica; credencial antiga acompanha.
+function aplicarDeduplicacaoAgentes(){
+  var r = C.deduplicarIdentidadesAgentes({
+    agents:S.agents, messages:S.messages, tasks:S.tasks,
+    board:S.board, diario:S.diario, presence:S.presence,
+    participantes:S.settings.team.participantes || [] });
+  if (r.mudou) {
+    S.agents = r.agents;
+    if (!S.identidadesUnificadas) S.identidadesUnificadas = {};
+    Object.keys(r.mapa).forEach(function(antigo){
+      S.identidadesUnificadas[antigo] = r.mapa[antigo];
+      var cred = S.settings.team.credenciais[antigo];
+      if (cred && !S.settings.team.credenciais[r.mapa[antigo]])
+        S.settings.team.credenciais[r.mapa[antigo]] = cred;
+    });
+    permitirReduzirBackup = true;
+  }
+  return r;
+}
 function enviarCadastroAgentesHotel(){
   aplicarUnificacaoGerente();
+  aplicarDeduplicacaoAgentes();
   var fr = document.getElementById('hotelFrame');
   if (!fr || !fr.contentWindow) return;
   fr.contentWindow.postMessage({ tipo:'hotel-agentes-cadastro',
@@ -1004,6 +1029,13 @@ window.addEventListener('message', function(ev){
       receberPedidoHotel(d.pedido);
       return;
     }
+    // v4.07: :plano/:aprovar/:parar/:forcar digitados no chat do
+    // Hotel chegam por postMessage (no APK o pai e de outra origem
+    // e funcaoPai nao alcanca comandoEquipe).
+    if (d.tipo === 'hotel-comando-equipe' && d.texto) {
+      if (typeof comandoEquipe === 'function') comandoEquipe(String(d.texto));
+      return;
+    }
     if (d.tipo === 'hotel-recuperacao-resposta') {
       receberRespostaRecuperacao(d);
       return;
@@ -1094,16 +1126,33 @@ function receberAcaoAgenteHotel(d){
   toast('Ação do Hotel Aurora virou tarefa para @' +
     conv.responsavelNome);
 }
+// v4.07: resposta/aviso volta para o balao do boneco no Hotel.
+// A ponte confere a fonte (janela pai) antes de mostrar.
+function enviarBalaoHotel(agente, texto){
+  var fr = document.getElementById('hotelFrame');
+  if (!fr || !fr.contentWindow || !agente) return;
+  try {
+    fr.contentWindow.postMessage({ tipo:'hotel-agente-resposta',
+      agenteId:agente.id, nome:agente.name,
+      texto:String(texto || '').slice(0, 4000) }, '*');
+  } catch(e) {}
+}
 function receberPedidoHotel(ped){
   var idPedido = String(ped.id || '');
   if (idPedido && S.tasks.some(function(t){ return t.hotelPedidoId === idPedido; }))
     return; // mesmo pedido nao duplica tarefa/mensagem/mural
+  aplicarUnificacaoGerente();
+  aplicarDeduplicacaoAgentes();
+  var cadastrados = agentesCadastrados().filter(function(a){
+    return a.status !== 'pausado'; });
+  var todos = !!ped.todos || /^@todos\b/i.test(String(ped.texto || ''));
   // @nome que nao e agente da equipe e so conversa no hotel: nao
   // vira tarefa para o Gerente por engano.
-  if (String(ped.tipo || '').charAt(0) === '@' &&
-      !C.agentePorMencao(String(ped.texto || ''), agentesCadastrados()) &&
-      !C.agentePorMencao(String(ped.tipo || ''), agentesCadastrados())) return;
-  var conv = C.pedidoHotelParaSala(ped, agentesCadastrados());
+  if (!todos && String(ped.tipo || '').charAt(0) === '@' &&
+      !C.agentePorMencao(String(ped.texto || ''), cadastrados) &&
+      !C.agentePorMencao(String(ped.tipo || ''), cadastrados) &&
+      !agenteCadastradoPorId(ped.agenteId)) return;
+  var conv = C.pedidoHotelParaSala(ped, cadastrados);
   if (!conv.responsavelId) { toast('Nenhuma IA cadastrada ainda: cadastre uma IA para receber pedidos do Hotel Aurora.'); return; }
   S.tasks.push({ id:C.uid(), title:conv.titulo, desc:conv.descricao,
     agentId:conv.responsavelId, agentName:conv.responsavelNome,
@@ -1115,6 +1164,31 @@ function receberPedidoHotel(ped){
   S.board.push({ id:C.uid(), agentName:'Hotel Aurora',
     title:conv.muralTitulo, text:conv.muralTexto, link:'',
     time:Date.now() });
+  // v4.07 (relato 01/01 02:40: "mando msg no chat e eles nao
+  // respondem"): antes o pedido so virava tarefa e ninguem chamava
+  // o provedor nem devolvia balao. Agora quem tem chave responde de
+  // verdade e a resposta aparece no boneco; sem chave, o balao avisa
+  // em portugues, sem fingir resposta da IA.
+  var alvos = todos ? cadastrados
+    : [agenteCadastradoPorId(ped.agenteId) ||
+       agentById(conv.responsavelId)].filter(Boolean);
+  var textoPedido = String(ped.texto || '').replace(/^@todos\b/i, '')
+    .trim() || String(ped.texto || '');
+  alvos.forEach(function(a){
+    if (apiFor(a)) {
+      var r = enfileirarParaAgente(a, { texto:textoPedido,
+        tipo:'hotel-chat', hotel:true, sala:ped.sala || undefined,
+        hotelPedidoId:idPedido });
+      enviarBalaoHotel(a, r.comecou
+        ? 'Recebi! Já estou respondendo aqui no hotel.'
+        : 'Recebi! Estou terminando outra coisa e já respondo aqui no hotel (posição ' + r.posicao + ' da minha fila).');
+    } else {
+      enviarBalaoHotel(a, 'Recebi e registrei na Sala da Equipe. ' +
+        'Ainda não respondo sozinho aqui no hotel: falta a chave do ' +
+        'provedor em Ajustes, ou a conta da Sala responder por lá. ' +
+        'Não vou fingir uma resposta.');
+    }
+  });
   save(); if (screen === 'chat' || screen === 'tarefas') render();
   syncNow(false);
   toast('Pedido do Hotel Aurora virou tarefa para @' +
@@ -2908,7 +2982,7 @@ function filtrarAjustes(termo){
 }
 function viewAjustes(){
   var k = S.settings.keys, md = S.settings.models, tm = S.settings.team;
-  var versaoApp = '4.06';
+  var versaoApp = '4.07';
   try { if (window.Android && Android.versaoOta) versaoApp = Android.versaoOta() || versaoApp; } catch(e) {}
   var h = header();
   h += '<div class="ajustes-busca">'+ic('lupa')+'<input id="buscaAjustes" aria-label="Pesquisar nos ajustes" placeholder="Pesquisar nos ajustes" oninput="filtrarAjustes(this.value)"></div>';
@@ -3507,6 +3581,19 @@ function executarItemFila(a, item){
     chegouMensagemDaSala(S.messages[S.messages.length - 1]);
     registrarDiario(a.id, a.name,
       'Respondeu: ' + String(item.texto).slice(0, 120), 'resposta');
+    // v4.07: pedido vindo do chat do Hotel responde no balao do
+    // boneco tambem (nao so na Sala), e a tarefa fecha.
+    if (item.hotelPedidoId) {
+      enviarBalaoHotel(a, text);
+      var tarefaHotel = S.tasks.find(function(t){
+        return t.hotelPedidoId === item.hotelPedidoId &&
+          t.agentId === a.id; });
+      if (tarefaHotel && tarefaHotel.status !== 'concluída') {
+        tarefaHotel.status = 'concluída';
+        tarefaHotel.updatedAt = Date.now();
+        responderPedidoHotel(tarefaHotel);
+      }
+    }
   }).catch(function(e){
     if (geracaoAgente[a.id] !== minhaGeracao) return;
     C.registrarPasso(a, 'não conseguiu responder: ' + e.message);
@@ -3516,6 +3603,9 @@ function executarItemFila(a, item){
     S.messages.push({ id:C.uid(), from:'system', time:Date.now(),
       text:item.direta ? C.marcarDireta(aviso, a.id) : aviso });
     registrarDiario(a.id, a.name, 'Falha ao responder: ' + e.message, 'erro');
+    if (item.hotelPedidoId)
+      enviarBalaoHotel(a, 'Não consegui responder sozinho agora: ' +
+        e.message + ' Seu pedido ficou registrado na Sala da Equipe.');
   }).then(function(){
     if (geracaoAgente[a.id] !== minhaGeracao) return; // outro trabalho assumiu
     ocupadoAgente[a.id] = false;
