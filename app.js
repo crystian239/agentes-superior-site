@@ -332,6 +332,7 @@ function agenteCadastradoPorId(id){
   return p ? (a || { id:id, name:p.nome, role:p.funcao, cadastrado:true,
     origem:'sala', status:'ativo' }) : null;
 }
+var baloesHotelPendentes = [];
 function presencaParaHotel(){
   var saida = {};
   Object.keys(S.presence || {}).forEach(function(id){
@@ -401,6 +402,15 @@ function enviarCadastroAgentesHotel(){
       S.settings.team.participantes || [],
       presencaParaHotel()).map(function(a){
         return Object.assign(a, { api:!!apiFor(agentById(a.id)) }); }) }, '*');
+  // v4.08: balao que chegou com o hotel ainda fechado/carregando
+  // (resposta do Gerente vinda da Sala) sai assim que o cadastro vai.
+  if (baloesHotelPendentes.length) {
+    var pendentes = baloesHotelPendentes.splice(0);
+    setTimeout(function(){
+      pendentes.forEach(function(b){
+        enviarBalaoHotel({ id:b.agenteId, name:b.nome }, b.texto); });
+    }, 400);
+  }
 }
 function fmtTime(t){ var d=new Date(t); return ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2); }
 function fmtWhen(t){ if(!t) return 'nunca aberto';
@@ -1129,8 +1139,15 @@ function receberAcaoAgenteHotel(d){
 // v4.07: resposta/aviso volta para o balao do boneco no Hotel.
 // A ponte confere a fonte (janela pai) antes de mostrar.
 function enviarBalaoHotel(agente, texto){
+  if (!agente) return;
   var fr = document.getElementById('hotelFrame');
-  if (!fr || !fr.contentWindow || !agente) return;
+  if (!fr || !fr.contentWindow) {
+    baloesHotelPendentes.push({ agenteId:agente.id, nome:agente.name,
+      texto:String(texto || '') });
+    if (baloesHotelPendentes.length > 20)
+      baloesHotelPendentes = baloesHotelPendentes.slice(-20);
+    return;
+  }
   try {
     fr.contentWindow.postMessage({ tipo:'hotel-agente-resposta',
       agenteId:agente.id, nome:agente.name,
@@ -1154,11 +1171,12 @@ function receberPedidoHotel(ped){
       !agenteCadastradoPorId(ped.agenteId)) return;
   var conv = C.pedidoHotelParaSala(ped, cadastrados);
   if (!conv.responsavelId) { toast('Nenhuma IA cadastrada ainda: cadastre uma IA para receber pedidos do Hotel Aurora.'); return; }
-  S.tasks.push({ id:C.uid(), title:conv.titulo, desc:conv.descricao,
+  var tarefaHotel = { id:C.uid(), title:conv.titulo, desc:conv.descricao,
     agentId:conv.responsavelId, agentName:conv.responsavelNome,
     status:conv.status, mission:String(ped.texto || ''),
     hotelPedidoId:idPedido, hotelDeNome:String(ped.deNome || 'jogador'),
-    created:Date.now(), updatedAt:Date.now() });
+    created:Date.now(), updatedAt:Date.now() };
+  S.tasks.push(tarefaHotel);
   S.messages.push({ id:C.uid(), from:'system', time:Date.now(),
     text:conv.mensagem });
   S.board.push({ id:C.uid(), agentName:'Hotel Aurora',
@@ -1182,6 +1200,14 @@ function receberPedidoHotel(ped){
       enviarBalaoHotel(a, r.comecou
         ? 'Recebi! Já estou respondendo aqui no hotel.'
         : 'Recebi! Estou terminando outra coisa e já respondo aqui no hotel (posição ' + r.posicao + ' da minha fila).');
+    } else if (C.ehGerenteSala(a)) {
+      // v4.08 (print 01/01 03:02): o Gerente responde pela Sala da
+      // Equipe (verificacao a cada 1 minuto), sem chave de provedor.
+      // A resposta dele la volta sozinha para este balao.
+      tarefaHotel.hotelAguardandoGerente = true;
+      enviarBalaoHotel(a, 'Recebi! Já registrei na Sala da Equipe e ' +
+        'respondo aqui no hotel assim que minha verificação ler ' +
+        '(cerca de 1 minuto).');
     } else {
       enviarBalaoHotel(a, 'Recebi e registrei na Sala da Equipe. ' +
         'Ainda não respondo sozinho aqui no hotel: falta a chave do ' +
@@ -1198,12 +1224,12 @@ function receberPedidoHotel(ped){
 // a fila do hotel (o jogador recebe no jogo) e, ao concluir, entra
 // mensagem + mural na Sala. Sem SQL v3.97 aplicado, tenta a fila
 // atual (status) e o retorno em texto fica na Sala/mural.
-function responderPedidoHotel(tarefa){
+function responderPedidoHotel(tarefa, retornoTexto){
   if (!tarefa || !tarefa.hotelPedidoId) return;
   var statusFila = tarefa.status === 'concluída' ? 'feito' : 'pendente';
-  var retorno = 'Tarefa "' + tarefa.title + '" está em: ' +
+  var retorno = retornoTexto || ('Tarefa "' + tarefa.title + '" está em: ' +
     tarefa.status + ' (responsável: @' +
-    (tarefa.agentName || 'equipe') + ').';
+    (tarefa.agentName || 'equipe') + ').');
   if (tarefa.status === 'concluída') {
     S.messages.push({ id:C.uid(), from:'system', time:Date.now(),
       text:'Hotel Aurora · pedido concluído por @' +
@@ -1598,6 +1624,21 @@ function notificarMensagemDaSala(m){
 }
 function chegouMensagemDaSala(m){
   notificarMensagemDaSala(m);
+  // v4.08: resposta do Gerente na Sala para pedido do Hotel volta
+  // sozinha ao balao do boneco (sem chave de provedor). Vale mesmo
+  // se a mensagem nao for fresquinha: o pedido pode ter esperado a
+  // verificacao de 1 minuto do Gerente.
+  var voltaHotel = C.respostaGerenteHotel(m, S.tasks);
+  if (voltaHotel) {
+    voltaHotel.tarefa.hotelRespondidoEm = Date.now();
+    voltaHotel.tarefa.updatedAt = Date.now();
+    var gerenteHotel = agenteCadastradoPorId('muse-principal') ||
+      agentById(voltaHotel.tarefa.agentId) ||
+      { id:'muse-principal', name:m.agentName || 'Muse Principal' };
+    enviarBalaoHotel(gerenteHotel, voltaHotel.texto);
+    responderPedidoHotel(voltaHotel.tarefa, voltaHotel.texto);
+    save();
+  }
   if (!m || m.from !== 'agent' || !m.text || !m.agentName) return;
   if (Date.now() - (m.time || 0) > 3 * 60 * 1000) return; // só mensagem fresquinha vira balão
   if (window.officeBalaoAgente) window.officeBalaoAgente(m.agentName, m.text);
@@ -2982,7 +3023,7 @@ function filtrarAjustes(termo){
 }
 function viewAjustes(){
   var k = S.settings.keys, md = S.settings.models, tm = S.settings.team;
-  var versaoApp = '4.07';
+  var versaoApp = '4.08';
   try { if (window.Android && Android.versaoOta) versaoApp = Android.versaoOta() || versaoApp; } catch(e) {}
   var h = header();
   h += '<div class="ajustes-busca">'+ic('lupa')+'<input id="buscaAjustes" aria-label="Pesquisar nos ajustes" placeholder="Pesquisar nos ajustes" oninput="filtrarAjustes(this.value)"></div>';
@@ -4505,8 +4546,22 @@ function mergePresence(rows){
     var novo = Date.parse(r.visto_em) || 0;
     var velho = cur ? (typeof cur.visto_em === 'number' ? cur.visto_em : (Date.parse(cur.visto_em)||0)) : 0;
     if (!cur || novo >= velho) S.presence[r.agente_id] = r;
+    // v4.08: presenca real do Gerente (lendo/processando/respondendo
+    // publicada pela verificacao dele) vira balao no Hotel enquanto
+    // ha pedido aguardando; anuncio repetido nao repete o balao.
+    var balaoPresenca = C.presencaGerenteHotel(r, Date.now());
+    if (balaoPresenca && S.tasks.some(function(t){
+          return t.hotelAguardandoGerente && !t.hotelRespondidoEm; })) {
+      var assinatura = [r.status, r.atividade, r.visto_em].join('|');
+      if (assinatura !== ultimaPresencaGerenteHotel) {
+        ultimaPresencaGerenteHotel = assinatura;
+        enviarBalaoHotel(agenteCadastradoPorId('muse-principal') ||
+          { id:'muse-principal', name:'Muse Principal' }, balaoPresenca);
+      }
+    }
   });
 }
+var ultimaPresencaGerenteHotel = '';
 // Publica presença na sala (dono vendo a conversa, agente com chave respondendo...)
 function publishPresence(agenteId, status, atividade){
   var agora = new Date().toISOString();
