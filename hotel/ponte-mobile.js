@@ -1257,14 +1257,14 @@
     });
   }
   // ---- v3.97: pedido @nome/:agente e retorno visivel no jogo
-  function enviarPedidoAgente(tipo, texto, lugar) {
-    var pedido = { id: 'ag-' + Date.now().toString(36) + '-' +
+  function enviarPedidoAgente(tipo, texto, lugar, extra) {
+    var pedido = Object.assign({ id: 'ag-' + Date.now().toString(36) + '-' +
         Math.random().toString(36).slice(2, 8),
       deId: meuId, deNome: meuNome(),
       tipo: String(tipo || 'agente').slice(0, 40),
       texto: String(texto || '').slice(0, 1000),
       lugar: lugar || null, sala: salaAtual || '',
-      status: 'pendente', criadoEm: Date.now() };
+      status: 'pendente', criadoEm: Date.now() }, extra || {});
     if (!pedido.texto) return Promise.resolve(null);
     try {
       var meus = JSON.parse(localStorage.getItem(
@@ -1620,6 +1620,19 @@
         executarComandoAgente(comandoCedo[1] || '');
         return respostaJson({ ok: true });
       }
+      // v4.07: comando da equipe (:plano/:aprovar/:parar/:forcar)
+      // vai ao aplicativo pai por postMessage; no APK ele e de outra
+      // origem e o chat nao alcanca a funcao direto.
+      if (/^:(plano|aprovar|rejeitar|parar|forcar|forçar)\b/i
+          .test(textoFala)) {
+        try {
+          if (window.parent && window.parent !== window)
+            window.parent.postMessage(
+              { tipo: 'hotel-comando-equipe', texto: textoFala }, '*');
+        } catch (e) {}
+        anunciarQuarto('Comando enviado para a equipe: ' + textoFala);
+        return respostaJson({ ok: true });
+      }
       if (!textoFala || textoFala.length > 120 ||
           /[\u0000-\u001f\u007f]/.test(textoFala))
         return respostaJson({ erro: 'Mensagem inválida.' }, 400);
@@ -1655,16 +1668,41 @@
             String(e && e.message || e));
           executouNatural = true;
         }
-        if (!executouNatural && /^@\S+/.test(fala.texto.trim())) {
-          var chamadoNatural = agenteFalado(fala.texto.trim());
-          if (chamadoNatural || /^@todos\b/i.test(fala.texto.trim())) {
-            enviarPedidoAgente('@' + fala.texto.trim().slice(1)
-              .split(/\s+/)[0], fala.texto.trim(),
-              [fala.x, fala.y]);
-            anunciarQuarto('Pedido registrado como tarefa na Sala para ' +
-              (chamadoNatural ? chamadoNatural.ag.nome : 'todos') +
-              '. No hotel eu executo na hora: coloca uma cadeira, ' +
-              'move, gira, guarda, foto, wired, pc, vem aqui.');
+        // v4.07: conversa tambem responde. @nome, nome falado sem @,
+        // @todos e saudacao/pergunta para a sala viram pedido ao
+        // agente cadastrado; o aplicativo pai chama o provedor (se
+        // houver chave) e devolve a resposta no balao do boneco.
+        // Antes so virava tarefa silenciosa e ninguem respondia.
+        if (!executouNatural) {
+          var textoTrim = fala.texto.trim();
+          var chamadoNatural = agenteFalado(textoTrim);
+          var ehTodos = /^@todos\b/i.test(textoTrim);
+          var conversaSala = !chamadoNatural && !ehTodos &&
+            AGENTES_QUARTO.length &&
+            (/^(oi|ola|eae|opa|bom dia|boa tarde|boa noite|tudo bem|como vai|alguem|voces|equipe|gente)\b/i
+              .test(semAcentoAg(textoTrim)) ||
+             /\?\s*$/.test(textoTrim));
+          if (chamadoNatural || ehTodos || conversaSala) {
+            var alvoConversa = chamadoNatural ? chamadoNatural.ag
+              : (AGENTES_QUARTO.find(function (a) {
+                  return semAcentoAg(a.funcao) === 'gerente'; }) ||
+                 AGENTES_QUARTO[0]);
+            enviarPedidoAgente(ehTodos ? '@todos'
+              : '@' + (alvoConversa ? alvoConversa.nome : 'agente'),
+              textoTrim, [fala.x, fala.y],
+              { todos: ehTodos,
+                agenteId: !ehTodos && alvoConversa
+                  ? alvoConversa.id : null,
+                conversa: !!conversaSala });
+            if (!window.parent || window.parent === window)
+              anunciarQuarto('Pedido registrado como tarefa na Sala para ' +
+                (ehTodos ? 'todos'
+                  : (alvoConversa ? alvoConversa.nome : 'a equipe')) +
+                '. No hotel eu executo na hora: coloca uma cadeira, ' +
+                'move, gira, guarda, foto, wired, pc, vem aqui.');
+          } else if (/^@\S+/.test(textoTrim) &&
+              !AGENTES_QUARTO.length) {
+            avisarSemAgenteCadastrado();
           }
         }
       }
@@ -2290,11 +2328,20 @@
     } catch (e) {}
   }
   function definirAgentesCadastrados(lista) {
-    var vistos = {};
+    // v4.07: duplicado nao e so mesmo id: mesmo nome/apelido com id
+    // diferente (cadastro x presenca da Sala) tambem e um so boneco.
+    var vistos = {}, vistosNome = {};
     AGENTES_QUARTO = (Array.isArray(lista) ? lista : []).filter(
       function (a) {
         if (!a || !a.id || !a.nome || vistos[a.id]) return false;
-        vistos[a.id] = true; return true;
+        var nomes = [a.nome].concat(a.aliases || [])
+          .map(function (n) { return semAcentoAg(n).trim(); })
+          .filter(Boolean);
+        if (nomes.some(function (n) { return vistosNome[n]; }))
+          return false;
+        vistos[a.id] = true;
+        nomes.forEach(function (n) { vistosNome[n] = true; });
+        return true;
       }).map(function (a) {
         return { id:String(a.id), nome:String(a.nome).slice(0, 60),
           funcao:String(a.funcao || 'Agente').slice(0, 60),
@@ -2306,10 +2353,23 @@
             : 'hd-180-10.hr-893-45.ch-255-84.lg-280-110.sh-305-62',
           plataforma:String(a.plataforma || ''),
           api:!!a.api, online:a.online !== false,
+          aliases:Array.isArray(a.aliases) ? a.aliases : [],
           origem:String(a.origem || 'cadastro') };
       });
     cadastroAgentesRecebido = true;
     var m = motorQuarto();
+    // v4.07: boneco repetido ja nascido (mesmo agente/nome duas
+    // vezes no motor) sai; fica o que agentesPresentes conhece.
+    if (m) {
+      var vistosBoneco = {};
+      m.avatares = m.avatares.filter(function (a) {
+        if (!a || a.tipo !== 'bot') return true;
+        var chave = a.agenteId || semAcentoAg(a.nome || '')
+          .replace(/\s*\(off\)$/, '');
+        if (vistosBoneco[chave]) return false;
+        vistosBoneco[chave] = true; return true;
+      });
+    }
     Object.keys(agentesPresentes).forEach(function (id) {
       var ag = agentePorId(id), a = agentesPresentes[id];
       if (!ag) {
@@ -2475,13 +2535,29 @@
       return pc ? id.slice(0, 13) === deId.slice(0, 13) : id === deId; });
   }
   function agentesForaDaSala() {
-    var daSala = agentesFora[salaAtual] || {}, r = [];
+    var daSala = agentesFora[salaAtual] || {}, r = [], porNome = {};
+    // v4.07: agente de outro aparelho com o mesmo nome de um meu (ou
+    // repetido por duas abas/aparelhos) nao nasce segundo boneco.
+    var nomesMeus = {};
+    AGENTES_QUARTO.forEach(function (a) {
+      nomesMeus[semAcentoAg(a.nome).trim()] = true;
+      (a.aliases || []).forEach(function (n) {
+        nomesMeus[semAcentoAg(n).trim()] = true; });
+    });
     Object.keys(daSala).forEach(function (dono) {
       var online = donoOnline(daSala[dono].deId);
       daSala[dono].lista.forEach(function (ag) {
-        // O mesmo cadastro aberto noutro aparelho meu ja tem boneco.
-        if (!agentePorId(ag.id)) r.push({ chave: dono + ':' + ag.id, ag: ag,
-          online: online, nome: ag.nome + (online || ag.api ? '' : ' (off)') });
+        var nomeChave = semAcentoAg(ag.nome).trim();
+        if (agentePorId(ag.id) || nomesMeus[nomeChave]) return;
+        var item = { chave: dono + ':' + ag.id, ag: ag,
+          online: online, nome: ag.nome + (online || ag.api ? '' : ' (off)') };
+        if (porNome[nomeChave]) {
+          // Fica o do dono online; o repetido some da lista.
+          if (online && !porNome[nomeChave].online)
+            r[r.indexOf(porNome[nomeChave])] = porNome[nomeChave] = item;
+          return;
+        }
+        porNome[nomeChave] = item; r.push(item);
       });
     });
     return r;
@@ -5140,6 +5216,23 @@
     var d = ev.data || {};
     if (d.tipo === 'hotel-agentes-cadastro') {
       definirAgentesCadastrados(d.agentes || []);
+    } else if (d.tipo === 'hotel-agente-resposta') {
+      // v4.07: resposta real do provedor (ou aviso honesto sem
+      // chave) aparece no balao do boneco, em partes legiveis.
+      var agResp = agentePorId(d.agenteId) || AGENTES_QUARTO.find(
+        function (a) {
+          return semAcentoAg(a.nome) === semAcentoAg(d.nome || ''); });
+      if (agResp && d.texto) {
+        chamarAgente(agResp.id, { silencioso: true });
+        var partesResp = String(d.texto).match(/[\s\S]{1,280}/g) || [];
+        partesResp.slice(0, 3).forEach(function (parte, i) {
+          setTimeout(function () {
+            falaAgente(agResp, parte.trim() +
+              (i === 2 && partesResp.length > 3
+                ? ' (continua na Sala da Equipe)' : ''));
+          }, i * 1600);
+        });
+      }
     } else if (d.tipo === 'hotel-quarto-contexto') {
       try {
         ev.source.postMessage({ tipo: 'hotel-quarto-contexto-resposta',
