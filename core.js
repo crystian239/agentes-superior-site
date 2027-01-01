@@ -153,6 +153,7 @@
         if (porNome.gerente) return;
       }
       if (porId[item.id] || porNome[chaveNome(item.nome)]) return;
+      if (item.online === undefined) item.online = true;
       porId[item.id] = item; porNome[chaveNome(item.nome)] = item;
       if (ehGerente) porNome.gerente = item;
       saida.push(item);
@@ -200,7 +201,13 @@
       var status = String(p.status || 'ativo').toLowerCase();
       if (/pausad|offline|inativ|ausente/.test(status)) return;
       var visto = presenceTime(p);
-      if (visto && referencia - visto > 30 * 60 * 1000) return;
+      // v4.05: presenca registrada e cadastro real mesmo se o ultimo
+      // anuncio passou de 30 min (o Gerente so anuncia quando chamado;
+      // com o corte antigo ele e o Testador sumiam do Lobby e so o
+      // Programador cadastrado localmente aparecia). O boneco nasce;
+      // online=false marca que o anuncio nao e recente, sem fingir
+      // presenca ao vivo. Status offline/pausado continua fora acima.
+      var online = !visto || referencia - visto <= 30 * 60 * 1000;
       var id = String(p.agente_id);
       var nome = String(p.autor_nome || p.nome || nameOf(id, agents));
       var local = (agents || []).find(function(a){
@@ -214,7 +221,8 @@
         cor:base.color || '#2e9e4f',
         sexo:base.sexo === 'menina' ? 'menina' : 'menino',
         cabelo:base.cabelo || '', figura:figuraAgenteCadastrado(base),
-        plataforma:base.platform || '', origem:'presenca-sala' });
+        plataforma:base.platform || '', origem:'presenca-sala',
+        online:online, vistoEm:visto || null });
     });
     return saida;
   }

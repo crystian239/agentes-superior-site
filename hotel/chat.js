@@ -160,7 +160,9 @@ export function ligarChat({ motor, eu, estado, wired, novo, avisar, abrirPainel,
         const tipo = gritar && lida.modo === 'falar' ? 'gritar' : lida.modo;
         if (lida.modo === 'sussurrar' && !lida.para) return avisar('Ninguém com esse nome na sala. Escreva :sussurrar nome mensagem.');
         if (!texto) return;
-        if (!lida.prefixo && window.equipeHotel().length && parent.comandoEquipe(texto)) { campo.value = ''; return; }
+        // Ambiente celular: no APK o pai e de outra origem e
+        // parent.comandoEquipe nao existe; sem a guarda a fala morria.
+        if (!lida.prefixo && window.equipeHotel().length && typeof parent.comandoEquipe === 'function' && parent.comandoEquipe(texto)) { campo.value = ''; return; }
         const ordem = !lida.prefixo && texto.match(AGENTE);
         if (ordem) return pedirAoAgente(ordem[1].toLowerCase(), texto.slice(ordem[0].length).trim());
         const acao = !lida.prefixo && comando(texto);
@@ -185,7 +187,7 @@ export function ligarChat({ motor, eu, estado, wired, novo, avisar, abrirPainel,
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ chave, modo: tipo, texto, para, x: eu.casa[0], y: eu.casa[1] }),
         }).catch(() => null);
-        if (resposta?.ok && origem === conexao && !privado && texto.startsWith('@') && window.equipeHotel().length)
+        if (resposta?.ok && origem === conexao && !privado && texto.startsWith('@') && window.equipeHotel().length && typeof parent.mencionarHotel === 'function')
             parent.mencionarHotel(texto,getSalaAtual().id,eu.nome);
         if (resposta?.ok || origem !== conexao) return;
         if (!campo.value) campo.value = digitado;

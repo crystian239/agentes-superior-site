@@ -1643,12 +1643,30 @@
       var fala = { deId: meuId, nome: meuNome(), modo: corpo.modo,
         texto: textoFala,
         para: corpo.para, x: corpo.x, y: corpo.y };
-      // v3.97: @nome na fala chama o agente da equipe (tarefa na
-      // Sala). A fala continua aparecendo na sala, como sempre.
-      if (fala.modo !== 'sussurrar' && /^@\S+/.test(fala.texto.trim()) && !/^@todos\b/i.test(fala.texto.trim()))
-        enviarPedidoAgente('@' + fala.texto.trim().slice(1)
-          .split(/\s+/)[0], fala.texto.trim(),
-          [fala.x, fala.y]);
+      // v4.05: @nome com acao do quarto executa no hotel na hora
+      // (colocar/mover/guardar/foto/...). Sem acao conhecida, vira
+      // tarefa na Sala E avisa aqui, sem fingir que o boneco fez.
+      if (fala.modo !== 'sussurrar') {
+        var executouNatural = false;
+        try { executouNatural = executarPedidoNatural(fala.texto); }
+        catch (e) {
+          anunciarQuarto('Não consegui executar esse pedido no hotel: ' +
+            String(e && e.message || e));
+          executouNatural = true;
+        }
+        if (!executouNatural && /^@\S+/.test(fala.texto.trim())) {
+          var chamadoNatural = agenteFalado(fala.texto.trim());
+          if (chamadoNatural || /^@todos\b/i.test(fala.texto.trim())) {
+            enviarPedidoAgente('@' + fala.texto.trim().slice(1)
+              .split(/\s+/)[0], fala.texto.trim(),
+              [fala.x, fala.y]);
+            anunciarQuarto('Pedido registrado como tarefa na Sala para ' +
+              (chamadoNatural ? chamadoNatural.ag.nome : 'todos') +
+              '. No hotel eu executo na hora: coloca uma cadeira, ' +
+              'move, gira, guarda, foto, wired, pc, vem aqui.');
+          }
+        }
+      }
       if (topicoSala) difundirNaSala('fala', fala);
       entregar({ modo: fala.modo, texto: fala.texto, nome: fala.nome,
         de: meuId, para: corpo.para ? (pessoasSala[corpo.para] || {}).nome
@@ -2286,7 +2304,7 @@
             .test(a.figura || '') ? a.figura
             : 'hd-180-10.hr-893-45.ch-255-84.lg-280-110.sh-305-62',
           plataforma:String(a.plataforma || ''),
-          api:!!a.api,
+          api:!!a.api, online:a.online !== false,
           origem:String(a.origem || 'cadastro') };
       });
     cadastroAgentesRecebido = true;
@@ -3603,6 +3621,117 @@
   }
 
   // ---- Comandos do chat: :agente ...
+  // v4.05: pedido falado ao agente executa no hotel na hora.
+  // "@Programador coloca uma cadeira", "Programador, vem aqui",
+  // "@todos chamem" etc. Antes @nome so virava tarefa na Sala e o
+  // boneco nao fazia nada no quarto (relato do Crystian). Sem verbo
+  // conhecido, quem chama avisa em portugues que virou tarefa.
+  function semAcentoAg(t) {
+    return String(t || '').toLowerCase()
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  }
+  function classeMovelFalada(texto) {
+    var t = semAcentoAg(texto);
+    var mapa = [
+      [/cadeira|assento/, 'chair_plasto'],
+      [/sofa/, 'sofa_silo*2'],
+      [/mesa de estudo|escrivaninha/, 'silo_studydesk'],
+      [/mesa/, 'table_plasto_4leg'],
+      [/laptop|notebook/, 'computer_laptop'],
+      [/computador|pc\b/, 'computer_flatscreen'],
+      [/quadro/, 'uni_c23_whiteboard'],
+      [/planta/, 'plant_pineapple'],
+      [/cama/, 'bed_polyfon'],
+      [/tapete/, 'rug_basic'],
+      [/luminaria|lampada/, 'lamp_basic']
+    ];
+    for (var i = 0; i < mapa.length; i++)
+      if (mapa[i][0].test(t)) return mapa[i][1];
+    var palavra = t.replace(/^(uma?|o|a|de|do|da)\s+/, '')
+      .split(/\s+/)[0];
+    return /^[a-z][a-z0-9_*]+$/.test(palavra || '') ? palavra : null;
+  }
+  function agenteFalado(texto) {
+    var t = semAcentoAg(texto).replace(/^@/, '');
+    var ordenados = AGENTES_QUARTO.slice().sort(function (a, b) {
+      return b.nome.length - a.nome.length;
+    });
+    for (var i = 0; i < ordenados.length; i++) {
+      var nome = semAcentoAg(ordenados[i].nome);
+      if (t === nome || t.indexOf(nome + ' ') === 0 ||
+          t.indexOf(nome + ',') === 0)
+        return { ag: ordenados[i],
+          resto: t.slice(nome.length).replace(/^[\s,]+/, '') };
+    }
+    return null;
+  }
+  function executarPedidoNatural(texto) {
+    var limpo = String(texto || '').trim();
+    if (/^@todos\b/i.test(limpo)) {
+      var restoTodos = semAcentoAg(limpo.replace(/^@todos\b/i, ''));
+      if (/cham|vem|entra|aparec|aqui|lobby|quarto/.test(restoTodos)) {
+        if (!AGENTES_QUARTO.length) { avisarSemAgenteCadastrado(); return true; }
+        AGENTES_QUARTO.forEach(function (a) {
+          agentesChamados[a.id] = true;
+          chamarAgente(a.id, { silencioso: true });
+        });
+        guardarChamados();
+        anunciarQuarto('Chamei todos os agentes cadastrados para o quarto: ' +
+          AGENTES_QUARTO.map(function (a) { return a.nome; }).join(', ') + '.');
+        return true;
+      }
+      return false;
+    }
+    var achado = agenteFalado(limpo);
+    if (!achado) return false;
+    var ag = achado.ag, resto = achado.resto;
+    agenteEscolhido = ag.id;
+    if (/^(chama|chamar|vem|entra|entrar|aparece|aparecer)\b/.test(resto) ||
+        resto === '') { chamarAgente(ag.id); return true; }
+    if (/^(some|sumir|sai|sair|vai embora)\b/.test(resto)) {
+      sumirAgente(ag.id); return true;
+    }
+    if (/^(coloca|colocar|poe|por|cria|criar|constroi|construir|monta|montar|bota|botar)\b/.test(resto)) {
+      var classe = classeMovelFalada(
+        resto.replace(/^\S+\s*/, ''));
+      if (!classe) {
+        anunciarQuarto(ag.nome + ': diga o móvel. Ex.: @' + ag.nome +
+          ' coloca uma cadeira.');
+        return true;
+      }
+      chamarAgente(ag.id, { silencioso: true });
+      construirMovel(classe, ag.id);
+      return true;
+    }
+    if (/^(move|mover|arrasta|arrastar|muda|mudar)\b/.test(resto)) {
+      chamarAgente(ag.id, { silencioso: true });
+      moverMovelAgente(movelAlvo(), ag.id); return true;
+    }
+    if (/^(gira|girar|vira|virar)\b/.test(resto)) {
+      girarMovelAgente(movelAlvo(), ag.id); return true;
+    }
+    if (/^(guarda|guardar|recolhe|recolher|tira|tirar|remove|remover)\b/.test(resto)) {
+      guardarMovelAgente(movelAlvo(), ag.id); return true;
+    }
+    if (/^(foto|fotografa|fotografar|tira foto|tirar foto)\b/.test(resto)) {
+      fotoQuartoAgente(ag.id); return true;
+    }
+    if (/^wired\b/.test(resto)) { abrirWiredAgente(null, ag.id); return true; }
+    if (/^capacete\b/.test(resto)) { capaceteAgente(ag.id); return true; }
+    if (/^(pc|computador|trabalha|trabalhar)\b/.test(resto)) {
+      estacaoPcAgente(ag.id); return true;
+    }
+    if (/^reuniao\b/.test(resto)) {
+      reuniaoQuarto(resto.replace(/^reuniao\s*/, '')); return true;
+    }
+    if (/^(vem aqui|vem ca|chega aqui|dono|do meu lado|perto de mim)\b/.test(resto)) {
+      andarAgente(ag.id, 'dono'); return true;
+    }
+    if (/^seguir\b/.test(resto)) {
+      seguirAvatar('agente', ag.id, ag.nome); return true;
+    }
+    return false;
+  }
   function executarComandoAgente(resto) {
     var texto = String(resto || '').trim();
     var partes = texto.split(/\s+/).filter(Boolean);
@@ -3634,7 +3763,7 @@
       else sumirAgente(agId);
     }
     else if (cmd === 'construir' || cmd === 'colocar')
-      construirMovel(arg || 'chair_plasto', agId);
+      construirMovel(classeMovelFalada(arg) || arg || 'chair_plasto', agId);
     else if (cmd === 'mover') moverMovelAgente(movelAlvo(), agId);
     else if (cmd === 'girar') girarMovelAgente(movelAlvo(), agId);
     else if (cmd === 'guardar' || cmd === 'recolher')
@@ -4042,6 +4171,20 @@
   var ciclosCadastro = 0;
   setInterval(function () {
     montarUiAgentes();
+    // v4.05: no APK (hotel.local, outra origem) o jogo nao alcanca
+    // parent.contatosHotel e equipeHotel() voltava vazio: mencao @
+    // nao completava nem chamava ninguem. A ponte expoe a lista que
+    // ela ja recebeu do cadastro, sem inventar agente.
+    try {
+      var listaJogo = window.equipeHotel ? window.equipeHotel() : null;
+      if (AGENTES_QUARTO.length && (!listaJogo || !listaJogo.length))
+        window.equipeHotel = function () {
+          return AGENTES_QUARTO.map(function (a) {
+            return { id:a.id, nome:a.nome, funcao:a.funcao,
+              figura:a.figura, online:a.online };
+          });
+        };
+    } catch (e) {}
     // Cadastro/presenca da Sala muda fora do Hotel: pede de novo a
     // cada ~5s para aparelho/site nao ficarem com lista velha.
     if (!cadastroAgentesRecebido || ++ciclosCadastro >= 6) {
@@ -4985,7 +5128,14 @@
   }
   // Pedidos do aplicativo (pai) e do chat do jogo.
   window.addEventListener('message', function (ev) {
-    if (ev.source !== parent || ev.origin !== location.origin) return;
+    // v4.05: no APK o pai roda em file:// (origem "null") e o hotel
+    // em https://hotel.local: exigir a mesma origem rejeitava o
+    // cadastro inteiro e nenhum boneco novo nascia no Lobby. A
+    // conferencia forte e a fonte ser a janela pai.
+    var origemPaiOk = ev.origin === location.origin ||
+      ev.origin === 'null' ||
+      ev.origin === 'https://crystian239.github.io';
+    if (ev.source !== parent || !origemPaiOk) return;
     var d = ev.data || {};
     if (d.tipo === 'hotel-agentes-cadastro') {
       definirAgentesCadastrados(d.agentes || []);

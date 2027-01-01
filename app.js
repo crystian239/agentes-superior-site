@@ -978,7 +978,13 @@ function garantirHotel(){
 window.addEventListener('message', function(ev){
   try {
     var fr = document.getElementById('hotelFrame');
-    if (!fr || ev.source !== fr.contentWindow || ev.origin !== location.origin) return;
+    // v4.05: no APK o hotel roda em https://hotel.local e o app pai
+    // em file:// (origem "null"): exigir a mesma origem descartava
+    // TODA mensagem do hotel (pedido @nome, cadastro, foto, acao).
+    // A conferencia forte e a fonte ser o proprio hotelFrame.
+    var origemOk = ev.origin === location.origin ||
+      ev.origin === 'https://hotel.local' || ev.origin === 'null';
+    if (!fr || ev.source !== fr.contentWindow || !origemOk) return;
     var d = ev.data || {};
     if (d.tipo === 'hotel-foto-erro') {
       if (window.Android && Android.toast) Android.toast(String(d.texto || 'Nao consegui baixar a foto.'));
@@ -2902,7 +2908,7 @@ function filtrarAjustes(termo){
 }
 function viewAjustes(){
   var k = S.settings.keys, md = S.settings.models, tm = S.settings.team;
-  var versaoApp = '4.04';
+  var versaoApp = '4.05';
   try { if (window.Android && Android.versaoOta) versaoApp = Android.versaoOta() || versaoApp; } catch(e) {}
   var h = header();
   h += '<div class="ajustes-busca">'+ic('lupa')+'<input id="buscaAjustes" aria-label="Pesquisar nos ajustes" placeholder="Pesquisar nos ajustes" oninput="filtrarAjustes(this.value)"></div>';
@@ -4432,7 +4438,11 @@ function publishPresence(agenteId, status, atividade){
 // 5 segundos, para a bolha de presença real e o "Visto por" parecerem vivos.
 var fastBusy = false, lastDonoPresence = 0, lastTypingSig = '';
 function fastPoll(){
-  if (previewMode || screen !== 'chat' || !teamConfigured() || fastBusy || syncing)
+  // v4.05: tambem na tela do hotel (escritorio): sem isto a presenca
+  // da Sala nao atualizava enquanto o dono estava no Lobby e os
+  // bonecos dos outros agentes nunca chegavam.
+  if (previewMode || (screen !== 'chat' && screen !== 'escritorio') ||
+      !teamConfigured() || fastBusy || syncing)
     return Promise.resolve();
   fastBusy = true;
   var busca = secureState.mode === 'seguro'
