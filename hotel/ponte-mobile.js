@@ -423,9 +423,18 @@
     try { localStorage.setItem('hotel-superior-id', meuId); } catch (e) {}
   }
   function meuNome() {
-    var e = estadoSalvo() || {};
-    return (e.nome && e.nome !== 'Dono') ? e.nome
-      : 'Dono-' + meuId.slice(2, 6);
+    // v4.38: o nome do personagem mora no estado do JOGO
+    // (localStorage 'hotel'); a ponte lia so a copia dela e o amigo
+    // via "Dono-xxxx" ou nada na etiqueta. Le os dois, nome real
+    // ganha de Visitante/Dono.
+    var nomes = [];
+    try { nomes.push((JSON.parse(localStorage.getItem('hotel') || 'null') || {}).nome); } catch (e) {}
+    nomes.push((estadoSalvo() || {}).nome);
+    for (var i = 0; i < nomes.length; i++) {
+      var n = String(nomes[i] || '').trim();
+      if (n && n !== 'Dono' && n !== 'Visitante') return n.slice(0, 24);
+    }
+    return 'Visitante-' + meuId.slice(2, 6);
   }
   var ws = null, wsRef = 0, wsPronto = false, filaWs = [];
   var falasRecentes = []; // anti-flood do chat (servidor original)
@@ -566,7 +575,11 @@
     // Antes so difundia se a presenca ja mostrasse outra pessoa
     // (salaGastaCota): se a presenca de um aparelho se perdia, os
     // dois ficavam invisiveis um para o outro para sempre.
-    if (topicoSala && (evento === 'avatar' ||
+    // v4.38: fala/interacao SEMPRE pelo Supabase tambem. Antes a
+    // fala so ia se a presenca ja mostrasse o amigo (salaGastaCota):
+    // presenca perdida = mensagem do chat nunca chegava ao outro.
+    if (topicoSala && (evento === 'avatar' || evento === 'fala' ||
+        evento === 'interacao' ||
         evento === 'cinema-sessao' || evento === 'cinema-pedido' ||
         (!enviouDireto && salaGastaCota())))
       difundir(topicoSala, evento, dados);
@@ -626,6 +639,7 @@
   var salaAtual = null, topicoSala = null, fonteChat = null;
   var minhaChave = 'chave-' + meuId;
   var pessoasSala = {};
+  var ultimoAvatar = null; // v4.38 posicao viva p/ batimento
   var trocas = {}; // id -> estado (autoridade: quem iniciou)
   var salasRedeCache = {};
   try {
@@ -734,10 +748,13 @@
           aoPresencaSala();
         }
       }
-      if (d.avatar && !pessoasSala[d.deId]) {
+      if (d.avatar) {
+        var antes = pessoasSala[d.deId];
         pessoasSala[d.deId] = { id: d.deId,
-          nome: d.avatar.nome || d.deId, avatar: parado(d.avatar) };
-        listaPessoas();
+          nome: d.avatar.nome || (antes && antes.nome) || d.deId,
+          avatar: parado(d.avatar), vistoEm: Date.now() };
+        if (!antes || antes.nome !== pessoasSala[d.deId].nome)
+          listaPessoas();
       }
       entregar({ avatar: d.avatar });
     }
@@ -765,11 +782,20 @@
     var chegou = Object.keys(c.presenca).some(function (id) {
       return id !== meuId && !pessoasSala[id];
     });
+    var conhecidos = pessoasSala;
     pessoasSala = {};
     Object.keys(c.presenca).forEach(function (id) {
       var p = c.presenca[id];
-      pessoasSala[id] = { id: id, nome: p.nome || id,
-        avatar: p.avatar || {} };
+      pessoasSala[id] = { id: id,
+        nome: p.nome || (conhecidos[id] || {}).nome || id,
+        avatar: p.avatar || (conhecidos[id] || {}).avatar || {} };
+    });
+    // v4.38: quem so apareceu pelo broadcast de avatar (presenca
+    // perdida no caminho) continua na sala, nao some da lista.
+    Object.keys(conhecidos).forEach(function (id) {
+      if (!pessoasSala[id] && id !== meuId &&
+          conhecidos[id].vistoEm && Date.now() - conhecidos[id].vistoEm < 30000)
+        pessoasSala[id] = conhecidos[id];
     });
     listaPessoas();
     Object.keys(c.presenca).forEach(function (id) {
@@ -823,7 +849,12 @@
   setInterval(function () {
     var c = canais[topicoSala];
     if (!salaAtual || !c || !c.marca) return;
-    difundirAvatar(c.marca.avatar);
+    // v4.38: batimento com a posicao VIVA (ultimo passo/destino).
+    // Antes mandava a marca parada no destino: o outro aparelho
+    // teleportava o boneco no meio do caminho a cada 4s (delay/
+    // bugado). Andando, o batimento repete o destino e o remoto
+    // segue andando; parado, manda onde parou.
+    difundirAvatar(ultimoAvatar || c.marca.avatar);
     if (++batidas % 6 === 0) marcarPresenca(topicoSala, c.marca);
   }, 4000);
 
@@ -1806,6 +1837,7 @@
           av.lema = corpo.lema.slice(0, 38);
         if (Array.isArray(corpo.destino)) av.destino = corpo.destino;
         pessoasSala[meuId] = av;
+        ultimoAvatar = av;
         if (topicoSala) {
           difundirAvatar(av);
           // Guardada para publicar de novo so se a conexao cair.
