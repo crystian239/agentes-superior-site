@@ -38,7 +38,7 @@ export function ligarRede({ motor, eu, estado, catalogo, figurino, getSalaAtual,
             }).catch(() => {});
         };
         if (imediato) { clearTimeout(timerAvatar); disparar(); }
-        else if (!timerAvatar) timerAvatar = setTimeout(disparar, 80);
+        else if (!timerAvatar) timerAvatar = setTimeout(disparar, 16) // v4.40 sem delay;
     }
 
     function receberAvatar(ev) {
