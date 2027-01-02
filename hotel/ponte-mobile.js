@@ -250,7 +250,17 @@
     var caixa = Array.from(nome).map(function (c, i) {
       return c !== c.toLowerCase() ? i.toString(36) : '';
     }).filter(Boolean).join('-');
-    return 'desenhos/' + pasta + '/' + nome + '@' + rev + (caixa && '~' + caixa) + '.nitro';
+    var arquivo = nome + '@' + rev + (caixa && '~' + caixa) + '.nitro';
+    // v4.39: no navegador so 6 roupas basicas estavam no site; trocar
+    // cabelo/roupa/cor no editor dava 404 e a previa/boneco ficavam
+    // sem a peca (relato do Crystian 02/01). Os desenhos de TODAS as
+    // roupas estao no Storage publico do dono (o navegador consegue
+    // ler de la; do CDN nao, por CORS). Movel segue local no site.
+    if (pasta === 'roupas')
+      return 'https://xrnasaatjalabztqsgpx.supabase.co/storage/v1/' +
+        'object/public/equipe/hotel-desenhos/roupas/' +
+        encodeURIComponent(arquivo.replace('@', '--').replace('~', '-'));
+    return 'desenhos/' + pasta + '/' + arquivo;
   }
   // Mapas de revisão, montados dos mesmos dados que o servidor gera.
   var mapas = null;
@@ -838,7 +848,7 @@
       listaPessoas();
       window.__hotelRedeCinema.pedir(); // sessao de cinema em andamento
       entregarHistorico(); // v3.96: amizades/DMs guardados
-    }, 350);
+    }, 50); // v4.40 presenca sem espera
   };
 
   // v4.34: batimento de presenca/avatar: quem entra depois (outro
@@ -855,8 +865,8 @@
     // bugado). Andando, o batimento repete o destino e o remoto
     // segue andando; parado, manda onde parou.
     difundirAvatar(ultimoAvatar || c.marca.avatar);
-    if (++batidas % 6 === 0) marcarPresenca(topicoSala, c.marca);
-  }, 4000);
+    if (++batidas % 12 === 0) marcarPresenca(topicoSala, c.marca);
+  }, 2000); // v4.40 batimento 2s
 
   function aplicarAcaoTroca(d, remoto) {
     var t = trocas[d.id]; if (!t) return null;
