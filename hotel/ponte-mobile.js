@@ -562,7 +562,13 @@
     // Adaptacao de ambiente (celular/site sem .exe na sala): sem canal
     // direto aberto, fala/avatar/agentes seguem pelo Supabase, senao dois
     // celulares na mesma sala nao se veem nem se ouvem.
-    if (!enviouDireto && topicoSala && salaGastaCota())
+    // v4.34: avatar e sessao de cinema SEMPRE pelo Supabase tambem.
+    // Antes so difundia se a presenca ja mostrasse outra pessoa
+    // (salaGastaCota): se a presenca de um aparelho se perdia, os
+    // dois ficavam invisiveis um para o outro para sempre.
+    if (topicoSala && (evento === 'avatar' ||
+        evento === 'cinema-sessao' || evento === 'cinema-pedido' ||
+        (!enviouDireto && salaGastaCota())))
       difundir(topicoSala, evento, dados);
   }
   function desligarDireto(marca) {
@@ -674,8 +680,42 @@
       campainhas[d.id].status = d.aceitar ? 'aceito' : 'recusado';
   }, null);
 
+  // v4.34: sessao de cinema compartilhada da sala (filme/ponto/play).
+  var cinemaSala = null, aoCinemaSala = null, fonteCinemaSala = null;
+  function aplicarCinemaSala(est) {
+    if (!est) return;
+    cinemaSala = est;
+    if (aoCinemaSala) { try { aoCinemaSala(est); } catch (e) {} }
+  }
+  window.__hotelRedeCinema = {
+    meuId: meuId,
+    registrar: function (aoRemoto, fonteLocal) {
+      aoCinemaSala = aoRemoto; fonteCinemaSala = fonteLocal;
+      if (cinemaSala && cinemaSala.deId !== meuId) aplicarCinemaSala(cinemaSala);
+    },
+    enviar: function (est) {
+      est = Object.assign({}, est, { deId: meuId, sala: salaAtual,
+        em: Date.now() });
+      cinemaSala = est;
+      var c = canais[topicoSala];
+      if (c && c.marca) c.marca.cinema = est.ativa ? est : null;
+      difundirNaSala('cinema-sessao', est);
+    },
+    pedir: function () {
+      difundirNaSala('cinema-pedido', { deId: meuId, sala: salaAtual });
+    },
+    atual: function () { return cinemaSala; }
+  };
+
   function aoEventoSala(evento, d) {
     if (d.deId === meuId) return;
+    if (evento === 'cinema-sessao') { aplicarCinemaSala(d); return; }
+    if (evento === 'cinema-pedido') {
+      var local = fonteCinemaSala && fonteCinemaSala();
+      if (local && local.ativa)
+        window.__hotelRedeCinema.enviar(local);
+      return;
+    }
     if (evento === 'fala') {
       if (d.para && d.para !== meuId) return;
       entregar({ modo: d.modo || 'falar', texto: d.texto, nome: d.nome,
@@ -693,6 +733,11 @@
           quem.nome = d.avatar.nome;
           aoPresencaSala();
         }
+      }
+      if (d.avatar && !pessoasSala[d.deId]) {
+        pessoasSala[d.deId] = { id: d.deId,
+          nome: d.avatar.nome || d.deId, avatar: parado(d.avatar) };
+        listaPessoas();
       }
       entregar({ avatar: d.avatar });
     }
@@ -727,6 +772,10 @@
         avatar: p.avatar || {} };
     });
     listaPessoas();
+    Object.keys(c.presenca).forEach(function (id) {
+      if (id !== meuId && c.presenca[id].cinema)
+        aplicarCinemaSala(c.presenca[id].cinema);
+    });
     // Quem chegou leu so a minha entrada: conta onde estou agora.
     if (chegou && c.marca) difundirAvatar(c.marca.avatar);
     if (chegou) agentesContados = null;
@@ -761,9 +810,22 @@
       marcarPresenca(topicoGeral,
         { nome: meuNome(), sala: salaAtual });
       listaPessoas();
+      window.__hotelRedeCinema.pedir(); // sessao de cinema em andamento
       entregarHistorico(); // v3.96: amizades/DMs guardados
     }, 350);
   };
+
+  // v4.34: batimento de presenca/avatar: quem entra depois (outro
+  // aparelho/navegador) enxerga quem ja estava, mesmo se a presenca
+  // inicial se perdeu. Presenca republica a cada 25s (limite do
+  // Supabase e 5 em 30s); avatar a cada 4s.
+  var batidas = 0;
+  setInterval(function () {
+    var c = canais[topicoSala];
+    if (!salaAtual || !c || !c.marca) return;
+    difundirAvatar(c.marca.avatar);
+    if (++batidas % 6 === 0) marcarPresenca(topicoSala, c.marca);
+  }, 4000);
 
   function aplicarAcaoTroca(d, remoto) {
     var t = trocas[d.id]; if (!t) return null;
@@ -1748,7 +1810,8 @@
           difundirAvatar(av);
           // Guardada para publicar de novo so se a conexao cair.
           canais[topicoSala].marca =
-            { nome: meuNome(), avatar: parado(av), sala: salaAtual, direto: podeDireto };
+            { nome: meuNome(), avatar: parado(av), sala: salaAtual, direto: podeDireto,
+              cinema: (canais[topicoSala].marca || {}).cinema || null };
         }
       }
       return respostaJson({ ok: true });
