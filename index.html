@@ -5,9 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Hotel Aurora</title>
 <link rel="icon" href="hotel/icones/barra/sair.png">
+<link rel="preconnect" href="https://xrnasaatjalabztqsgpx.supabase.co">
+<link rel="preconnect" href="https://cdn.habboassets.com">
+<script>if("serviceWorker" in navigator&&location.protocol.startsWith("http"))navigator.serviceWorker.register("sw.js?v=440").catch(function(){});</script>
 <script>
 /* O navegador guarda cada arquivo por minutos: sem a data da página no endereço, uma publicação misturava página nova com app.js antigo. */
-var versao = '?v=438';
+var versao = '?v=440';
 document.write('<link rel="stylesheet" href="estilo.css' + versao + '">');
 </script>
 </head>
@@ -26,13 +29,13 @@ document.write('<link rel="stylesheet" href="estilo.css' + versao + '">');
    (O APK ja atualiza sozinho pelo Supabase; o navegador segurava
    copia antiga e as salas novas nao apareciam.) */
 (function(){ if(location.protocol==='file:'||location.hostname==='hotel.local')return;
-  var atual=421;
+  var atual=440;
   fetch('versao.json?t='+Date.now(),{cache:'no-store'}).then(function(r){return r.json();}).then(function(d){
     if(d&&d.codigo>atual&&location.search.indexOf('v='+d.codigo)<0)
       location.replace(location.pathname+'?v='+d.codigo);
   }).catch(function(){});
   setInterval(function(){ fetch('versao.json?t='+Date.now(),{cache:'no-store'}).then(function(r){return r.json();}).then(function(d){
-    if(d&&d.codigo>atual) location.replace(location.pathname+'?v='+d.codigo);
+    if(d&&d.codigo>atual&&location.search.indexOf('v='+d.codigo)<0) location.replace(location.pathname+'?v='+d.codigo);
   }).catch(function(){}); },300000);
 })();
 </script>
@@ -94,7 +97,7 @@ document.write('<link rel="stylesheet" href="estilo.css' + versao + '">');
 })();
 </script>
 <script>
-['config-v361.js', 'core-v438.js', 'convidados-sql-v361.js', 'ponte-web-v438.js', 'equipe-v438.js', 'gerente-v438.js', 'app-v438.js'].forEach(function(f){
+['config-v361.js', 'core-v440.js', 'convidados-sql-v361.js', 'ponte-web-v440.js', 'equipe-v440.js', 'gerente-v440.js', 'app-v440.js'].forEach(function(f){
   document.write('<script src="' + f + '"><\/script>');
 });
 </script>
