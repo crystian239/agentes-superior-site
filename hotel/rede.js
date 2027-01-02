@@ -10,6 +10,7 @@ export function ligarRede({ motor, eu, estado, catalogo, figurino, getSalaAtual,
         if (!chat?.chave) return;
         const base = {
             chave: chat.chave,
+            nome: eu.nome, // v4.38 etiqueta do amigo
             figura: eu.figura,
             lema: eu.lema || '',
             x: eu.casa[0], y: eu.casa[1], z: eu.z,
@@ -66,8 +67,14 @@ export function ligarRede({ motor, eu, estado, catalogo, figurino, getSalaAtual,
         if (Array.isArray(ev.destino) && ev.destino.length === 2) {
             if (!motor.andar(a, ev.destino[0], ev.destino[1])) motor.levar(a, ev.destino, 250);
         } else if (typeof ev.x === 'number' && typeof ev.y === 'number') {
+            // v4.38 interpolacao: passo a passo o boneco ANDA ate a
+            // casa nova (animacao do motor), nao teleporta deslizando.
+            // So leva direto se ficou longe demais (entrou agora /
+            // perdeu muitos passos).
             const dist = Math.hypot(a.casa[0] - ev.x, a.casa[1] - ev.y);
-            if (dist > 0.5) motor.levar(a, [ev.x, ev.y], 250);
+            if (dist > 3) motor.levar(a, [ev.x, ev.y], 250);
+            else if (dist > 0.5 && !motor.andar(a, ev.x, ev.y))
+                motor.levar(a, [ev.x, ev.y], 250);
         }
     }
 
