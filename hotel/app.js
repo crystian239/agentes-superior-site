@@ -225,6 +225,9 @@ const motor = new Motor($('#cena'), figurino, dancas, {
     },
     selecao: mostrarMovel,
     passo: (de, para, avatar) => {
+        // v4.38: cada casa andada vai para o amigo na hora; antes
+        // so o destino final ia e o remoto andava atrasado/teleportava.
+        if (avatar === eu) rede?.enviarAvatar({ x: para[0], y: para[1], dir: eu.dir });
         wired.passoAvatar(de, para, avatar);
         if (!avatar || avatar === eu) jogos.aoPisarJogo(motor.sala.apoio(...para)?.movel);
     },
@@ -1307,7 +1310,16 @@ function sincronizarVisitantes(pessoas, meuId) {
     const ids = new Set(pessoas.filter(p => p.id !== meuId).map(p => p.id));
     motor.avatares = motor.avatares.filter(a => a.tipo !== 'visitante' || ids.has(a.idSessao));
     for (const p of pessoas) {
-        if (p.id === meuId || motor.avatares.some(a => a.idSessao === p.id)) continue;
+        if (p.id === meuId) continue;
+        const ja = motor.avatares.find(a => a.idSessao === p.id);
+        if (ja) { // v4.38 nome chega depois: etiqueta atualiza
+            if (p.nome && ja.nome !== p.nome) ja.nome = p.nome;
+            if (p.avatar?.figura && ja.figura !== p.avatar.figura) {
+                ja.figura = p.avatar.figura; figurino.carregar(ja.figura);
+            }
+            if (p.avatar?.lema != null) ja.lema = p.avatar.lema;
+            continue;
+        }
         const av = p.avatar ?? {};
         const [px, py] = motor.sala.porta;
         const preferida = typeof av.x === 'number' && typeof av.y === 'number' && motor.sala.apoio(av.x, av.y) ? [av.x, av.y] : null;
