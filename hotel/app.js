@@ -227,7 +227,7 @@ const motor = new Motor($('#cena'), figurino, dancas, {
     passo: (de, para, avatar) => {
         // v4.38: cada casa andada vai para o amigo na hora; antes
         // so o destino final ia e o remoto andava atrasado/teleportava.
-        if (avatar === eu) rede?.enviarAvatar({ x: para[0], y: para[1], dir: eu.dir });
+        if (avatar === eu) rede?.enviarAvatar({ x: para[0], y: para[1], dir: eu.dir }, true); // v4.40 passo na hora
         wired.passoAvatar(de, para, avatar);
         if (!avatar || avatar === eu) jogos.aoPisarJogo(motor.sala.apoio(...para)?.movel);
     },
@@ -764,7 +764,7 @@ function preencher(grade, lista, criar, de = 0) {
     if (de + 150 < lista.length) grade.append(novo('button', { className: 'mais', textContent: 'Mostrar mais', onclick: e => { e.target.remove(); preencher(grade, lista, criar, de + 150); } }));
 }
 function figurinha(src, titulo, onclick) {
-    const img = src.nodeType ? src : novo('img', { src, alt: '', onerror: () => img.replaceWith(titulo) });
+    const img = src.nodeType ? src : novo('img', { src, alt: '', loading: 'lazy', decoding: 'async', onerror: () => img.replaceWith(titulo) });
     const b = novo('button', { title: titulo, onclick }, img);
     b.setAttribute('aria-label', titulo);
     return b;
@@ -1007,7 +1007,15 @@ function listarRoupas() {
             b.dataset.peca = c.id;
             b.setAttribute('aria-busy', 'true');
             const concluir = () => { b.removeAttribute('aria-busy'); atualizarCarregamentoVisual(); };
-            const gerar = () => previaDaPeca(tipo, c, b).finally(concluir);
+            // v4.40: miniatura so quando a peca aparece na tela (antes
+            // baixava/gerava centenas de uma vez e travava o editor).
+            const gerar = () => {
+                if (!window.IntersectionObserver) return previaDaPeca(tipo, c, b).finally(concluir);
+                const obs = new IntersectionObserver(es => {
+                    if (es.some(e => e.isIntersecting)) { obs.disconnect(); previaDaPeca(tipo, c, b).finally(concluir); }
+                }, { rootMargin: '120px' });
+                obs.observe(b);
+            };
             if (tipo === 'hd') gerar();
             else {
                 b.firstChild.onload = concluir;
