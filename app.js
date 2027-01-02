@@ -1010,7 +1010,7 @@ function garantirHotel(){
   // e a ponte le os dados direto do aparelho (v3.84, print 23:07).
   var nativoHotel = 0;
   try { if (window.Android && Android.codigoNativoApp) nativoHotel = Android.codigoNativoApp(); } catch(e) {}
-  var hotelSrc = (nativoHotel >= 105 ? 'https://hotel.local/index.html' : 'hotel/index.html') + '?v=438'; // v4.26: sem versao no endereco, o navegador do PC segurava o hotel antigo (sem salas novas)
+  var hotelSrc = (nativoHotel >= 105 ? 'https://hotel.local/index.html' : 'hotel/index.html') + '?v=440'; // v4.26: sem versao no endereco, o navegador do PC segurava o hotel antigo (sem salas novas)
   var div = document.createElement('div');
   div.id = 'hotelTelaCheia';
   div.style.cssText = 'position:fixed;inset:0;z-index:80;background:#000;display:none';
