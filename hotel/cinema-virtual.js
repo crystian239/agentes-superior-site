@@ -425,10 +425,10 @@
     fecharCatalogo();
     sessao.querySelector('.cv-nome').textContent =
       'Passando agora: ' + item.title + (item.year ? ' (' + item.year + ')' : '');
-    sessao.hidden = true; // quem mostra é o telão
+    sessao.hidden = true; // quem mostra é o telão, se ele existir
     reabrirBtn.hidden = true;
     sincronizarFlag();
-    mostrarNoTelao(item);
+    if (!mostrarNoTelao(item)) sessao.hidden = sessaoMinimizada;
     var iframe = player();
     /* Troca de vídeo sem recarregar a página: avisa o player
        por postMessage e aponta o iframe para o novo vídeo. */
@@ -528,6 +528,7 @@
     sessao.hidden = true;
     var caixa = telaoEl();
     if (caixa && atual) { mostrarNoTelao(atual); caixa.hidden = false; }
+    else if (atual) sessao.hidden = false;
     sincronizarFlag();
   });
   // O "–" do telão, durante a sessão, minimiza a sessão (não o trailer).
