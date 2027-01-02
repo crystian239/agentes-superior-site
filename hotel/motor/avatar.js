@@ -96,10 +96,15 @@ export class Figurino {
     }
 
     #lib(nome) {
+        // v4.39: peca que falhou uma vez (404/rede) nao fica morta a
+        // sessao inteira: na proxima chamada tenta baixar de novo.
+        const antes = this.#libs.get(nome);
+        if (antes?.pronta && !antes.bundle && Date.now() - (antes.falhouEm || 0) > 15000)
+            this.#libs.delete(nome);
         if (!this.#libs.has(nome)) {
             const vaga = { bundle: null, pronta: false };
             // Uma peça que não existe na origem some do avatar, sem derrubar o resto.
-            vaga.espera = Bundle.baixar(`/assets/roupas/${encodeURIComponent(nome)}.nitro`).then(b => { vaga.bundle = b; }, e => console.warn(e.message)).then(() => { vaga.pronta = true; });
+            vaga.espera = Bundle.baixar(`/assets/roupas/${encodeURIComponent(nome)}.nitro`).then(b => { vaga.bundle = b; }, e => { vaga.falhouEm = Date.now(); console.warn(e.message); }).then(() => { vaga.pronta = true; });
             this.#libs.set(nome, vaga);
         }
         return this.#libs.get(nome);
@@ -179,8 +184,11 @@ export class Figurino {
             }
         }
         if (placaFrente) desenharPlaca(ctx, placaFrente[0], placaFrente[1], pose.placa);
-        if (this.#prontas.size >= 2000) this.#prontas.delete(this.#prontas.keys().next().value);
-        this.#prontas.set(chave, c);
+        // Nao guarda desenho faltando peca: quando ela baixar, compoe de novo.
+        if (Object.values(partes).flat().every(p => this.#lib(p.lib).bundle)) {
+            if (this.#prontas.size >= 2000) this.#prontas.delete(this.#prontas.keys().next().value);
+            this.#prontas.set(chave, c);
+        }
         return c;
     }
 }
